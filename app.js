@@ -161,7 +161,7 @@ async function hydrateImages(root) {
 }
 
 /* ---------- viste ---------- */
-function setTab(t) { document.querySelectorAll('nav.tabs a').forEach(a => a.classList.toggle('on', a.dataset.t === t)); }
+function setTab(t) { view.classList.remove('wide'); document.querySelectorAll('nav.tabs a').forEach(a => a.classList.toggle('on', a.dataset.t === t)); }
 function recent(path) { const r = store.get('recent', []).filter(p => p !== path); r.unshift(path); store.set('recent', r.slice(0, 12)); }
 function plain(b) { return b.replace(/!\[\[[^\]]*\]\]/g, '').replace(/\[\[([^\]|]*\|)?([^\]]*)\]\]/g, '$2').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[*_`=>#|]/g, ' ').replace(/\s+/g, ' ').trim(); }
 function snippet(n) { const t = plain(n.body.replace(/^#+.*$/gm, '')); return t.length > 120 ? t.slice(0, 118) + '…' : t; }
@@ -236,7 +236,7 @@ function tableUnder(text, h) {
 function cronoData() {
   const tn = S.notes.get(TABLE_NOTE); let eras = [], ev = [];
   if (tn) {
-    eras = tableUnder(tn.body, 'Ere').map(r => ({ id: r[0].toUpperCase(), nome: r[1] || r[0] }));
+    eras = tableUnder(tn.body, 'Ere').map(r => ({ id: r[0].toUpperCase(), nome: r[1] || r[0], len: parseInt(r[2], 10) || 300, stima: /stima/i.test(r[2] || '') }));
     for (const r of tableUnder(tn.body, 'Eventi')) {
       const [ini, fine, t, tema, fonte, serie, nota, d] = r; const a = parseDate(ini); if (!t || !a) continue; const b = parseDate(fine);
       const f = norm(fonte); ev.push({ t, a, b, c: CATS.find(c => norm(c) === norm(tema)) || 'Storia', cert: f.startsWith('doc') ? 'certo' : f.startsWith('legg') ? 'leggenda' : 'tradizione', appr: f.includes('approssim'), serie: serie || '', nota: (nota.match(/\[\[([^\]|#]+)/) || [])[1] || '', d: d || '' });
@@ -247,33 +247,177 @@ function cronoData() {
     const e = { t: n.fm.evento || n.title, a, b: parseDate(n.fm.cronologia_fine), c: CATS.find(c => norm(c) === norm(n.fm.tema)) || 'Storia', cert: f.startsWith('doc') ? 'certo' : f.startsWith('legg') ? 'leggenda' : 'tradizione', appr: f.includes('approssim') || n.fm.approssimata === true, serie: n.fm.serie || '', nota: n.path, d: n.fm.descrizione || '' };
     const i = ev.findIndex(x => norm(x.t) === norm(e.t)); if (i >= 0) ev[i] = e; else ev.push(e);
   }
-  if (!eras.length) eras = ['M', 'VD', '1E', '2E', '3E', '4E', '5E', '6E'].map(id => ({ id, nome: id }));
+  if (!eras.length) eras = [['M', 60], ['VD', 100], ['1E', 300], ['2E', 400], ['3E', 300], ['4E', 300], ['5E', 300], ['6E', 650]].map(([id, len]) => ({ id, nome: id, len, stima: id !== 'VD' }));
+  eras.forEach(e => { if (e.id === 'VD') e.start = -e.len; });
   const ei = Object.fromEntries(eras.map((e, i) => [e.id, i]));
   ev = ev.filter(e => e.a.era in ei);
   const key = e => (e.a.y ?? 0) + ((e.a.m || 1) - 1) / 20 + ((e.a.g || 1) - 1) / 420;
   ev.forEach((e, i) => { e.i = i; });
   ev.sort((x, y) => ei[x.a.era] - ei[y.a.era] || (x.a.era === 'M' ? x.i - y.i : key(x) - key(y)));
-  return { eras, ev };
+  const my = ev.filter(e => e.a.era === 'M'); my.forEach((e, i) => { e.p = (i + 0.5) / my.length; });
+  ev.forEach((e, i) => { e.id = i; });
+  return { eras, ev, ei };
 }
 function dstr(d) { if (!d) return ''; if (d.era === 'M') return 'Tempo mitico'; if (d.era === 'VD') return d.y === 0 ? "Anno 0, l'Ascesa" : `${Math.abs(d.y)} anni prima dell'Ascesa`; return `${d.g ? d.g + ' ' : ''}${d.m ? MONTHS[d.m - 1] + ' ' : ''}${d.y} ${d.era}`; }
+/* ---------- linea del tempo orizzontale ---------- */
+const LV = { k: 1, tx: 0, equal: true, sel: null, cmpA: '', cmpB: '', align: false };
+function lineView(host, eras, all, items, ei) {
+  const R = ['', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII', 'XIII'];
+  const short = e => e.id === 'M' ? 'Mito' : e.id === 'VD' ? 'Veri Dei' : ((m => m ? (R[+m[1]] || m[1]) + ' Era' : e.id)(e.id.match(/^(\d+)E$/)));
+  const widths = () => eras.map(e => LV.equal ? 100 : e.len);
+  const cum = () => { let c = 0; return widths().map(x => { const r = c; c += x; return r; }); };
+  const total = () => widths().reduce((a, b) => a + b, 0);
+  const fr = d => (d.y ?? 0) + ((d.m ? d.m - 1 : 0) * 21 + (d.g ? d.g - 1 : 0)) / 420;
+  const endD = e => e.b && e.b.era === e.a.era ? e.b : e.a;
+  const fIn = (e, end) => { const er = eras[ei[e.a.era]]; if (e.a.era === 'M') return e.p; return Math.max(0, Math.min(1, (fr(end ? endD(e) : e.a) - (er.start ?? 0)) / er.len)); };
+  const U = (e, end) => { const i = ei[e.a.era]; return cum()[i] + fIn(e, end) * widths()[i]; };
+  const absY = (e, end) => { const i = ei[e.a.era]; if (e.a.era === 'M') return null; let s = 0; for (let j = 1; j < i; j++) s += eras[j].len; return s + fr(end ? endD(e) : e.a) - (eras[i].start ?? 0); };
+  const isSpan = e => e.b && e.b.era === e.a.era && fr(e.b) !== fr(e.a);
+  const niceStep = px => [1, 2, 5, 10, 20, 25, 50, 100, 200, 500].find(s => s * px >= 70) || 1000;
+  host.innerHTML = `<div class="lvbar"><div class="grp"><button class="btn sm" id="lzo" aria-label="Riduci zoom">−</button><button class="btn sm" id="lzi" aria-label="Aumenta zoom">+</button><button class="btn sm" id="lzr">Tutto</button></div>
+   <div class="grp"><button class="btn sm" id="lse" aria-pressed="${LV.equal}">Ere uguali</button><button class="btn sm" id="lsp" aria-pressed="${!LV.equal}">Proporzionale</button></div></div>
+   <div class="chips" id="ler">${eras.map((e, i) => `<button class="chip" data-era="${i}">${esc(short(e))}</button>`).join('')}</div>
+   <div class="lfig" id="lfig"><svg id="lsvg"></svg></div>
+   <p class="small">Trascina per scorrere, pizzica o usa +/− per lo zoom, tocca un evento. Le ere senza durata definita usano una stima; il bordo tratteggiato indica una data indicativa. In orizzontale si vede meglio.</p>
+   <div id="ldet"></div>
+   <h2>Confronta</h2>
+   <label>Primo evento o serie<select id="lca"></select></label><label>Secondo evento o serie<select id="lcb"></select></label>
+   <div class="grp"><button class="btn sm" id="lal0" aria-pressed="${!LV.align}">Stessa scala</button><button class="btn sm" id="lal1" aria-pressed="${LV.align}">Allinea gli inizi</button></div>
+   <div class="lfig" id="lcw" style="margin-top:10px"><svg id="lcmp"></svg></div><div class="lstats" id="lst"></div><p class="small" id="lcn"></p>`;
+  const fig = host.querySelector('#lfig'), svg = host.querySelector('#lsvg');
+  const LG = () => fig.clientWidth < 520 ? 78 : 100;
+  const plotW = () => Math.max(100, fig.clientWidth - LG() - 8);
+  const X = u => LG() + (u / total()) * plotW() * LV.k + LV.tx;
+  const clamp = () => { const w = plotW(); LV.tx = Math.min(0, Math.max(w - w * LV.k, LV.tx)); };
+  const setK = (nk, px, u) => { nk = Math.max(1, Math.min(400, nk)); if (u == null) u = (px - LG() - LV.tx) / (plotW() * LV.k); LV.k = nk; LV.tx = px - LG() - u * plotW() * nk; clamp(); draw(); };
+  const zoomTo = (u0, u1) => { const w = plotW(); LV.k = Math.max(1, Math.min(400, total() / Math.max(u1 - u0, 1e-6) * 0.92)); LV.tx = -(u0 / total()) * w * LV.k + w * 0.04; clamp(); draw(); };
+  function draw() {
+    const W = fig.clientWidth; if (!W) return; const lg = LG(), TOP = 44, ROW = 24;
+    const lanes = []; let y = TOP + 6; const placed = [];
+    for (const c of CATS.filter(c => TL.cats.has(c))) {
+      const its = items.filter(e => e.c === c).map(e => { const x0 = X(U(e)), x1 = Math.max(X(U(e, true)), x0); return { e, x0, x1, lw: Math.min(220, e.t.length * 6.3 + 12) }; }).filter(it => it.x1 >= lg - 2 && it.x0 <= W + 2).sort((a, b) => a.x0 - b.x0);
+      const ends = [];
+      for (const it of its) { let r = ends.findIndex(v => v < it.x0 - 6); if (r < 0 && ends.length < 10) { r = ends.length; ends.push(-1e9); } if (r < 0) { r = ends.indexOf(Math.min(...ends)); it.hide = true; } it.row = r; const lab = it.hide ? 0 : it.lw; ends[r] = Math.max(ends[r], it.x1 + (it.x1 - it.x0 > lab ? 0 : lab)); }
+      const rows = Math.max(1, ends.length); lanes.push({ c, y, h: rows * ROW + 8 }); its.forEach(it => { it.y = y + 6 + it.row * ROW + ROW / 2; placed.push(it); }); y += rows * ROW + 8;
+    }
+    const H = Math.max(y + 10, 200); svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.style.height = H + 'px';
+    const cu = cum(), wd = widths(); let o = '';
+    eras.forEach((er, i) => {
+      const x0 = X(cu[i]), x1 = X(cu[i] + wd[i]); if (x1 < lg || x0 > W) return; const a = Math.max(x0, lg), b = Math.min(x1, W);
+      o += `<rect x="${a}" y="0" width="${Math.max(0, b - a)}" height="${H}" class="${i % 2 ? 'le2' : 'le1'}"/><line x1="${x0}" x2="${x0}" y1="0" y2="${H}" class="lel"/>`;
+      if (b - a > 54) o += `<text x="${Math.max(a + 5, Math.min((a + b) / 2 - 36, b - 80))}" y="18" class="len">${esc(b - a > 150 ? er.nome : short(er))}</text>`;
+      if (er.id !== 'M') { const ppy = (x1 - x0) / er.len, st = niceStep(ppy); if (ppy * st < x1 - x0) { const s0 = er.start ?? 0; for (let v = Math.ceil(s0 / st) * st; v <= s0 + er.len; v += st) { const tx = x0 + (v - s0) * ppy; if (tx < lg + 4 || tx > W - 4) continue; o += `<line x1="${tx}" x2="${tx}" y1="26" y2="${H}" class="ltk"/><text x="${tx + 3}" y="36" class="ltl">${v}</text>`; } } }
+    });
+    lanes.forEach(l => { o += `<line x1="${lg}" x2="${W}" y1="${l.y}" y2="${l.y}" class="ltk"/>`; });
+    for (const it of placed) {
+      const e = it.e, col = COL[e.c], sel = LV.sel === e.id, op = TL.serie && e.serie !== TL.serie ? .18 : 1, dash = e.appr ? 'stroke-dasharray="3 2"' : '';
+      o += `<g data-id="${e.id}" opacity="${op}">`;
+      o += it.x1 - it.x0 > 3 ? `<rect x="${it.x0}" y="${it.y - 6}" width="${it.x1 - it.x0}" height="12" rx="6" fill="${col}" fill-opacity="${e.cert === 'certo' ? .95 : .55}" stroke="${sel ? 'var(--ink)' : col}" stroke-width="${sel ? 2 : 1}" ${dash}/>`
+        : `<rect x="${it.x0 - 6}" y="${it.y - 6}" width="12" height="12" transform="rotate(45 ${it.x0} ${it.y})" fill="${col}" fill-opacity="${e.cert === 'certo' ? 1 : .6}" stroke="${sel ? 'var(--ink)' : col}" stroke-width="${sel ? 2.5 : 1}" ${dash}/>`;
+      o += `<rect x="${it.x0 - 12}" y="${it.y - 12}" width="${Math.max(24, it.x1 - it.x0 + 24)}" height="24" fill="transparent"/>`;
+      if (!it.hide) { const inside = it.x1 - it.x0 > it.lw; o += `<text x="${inside ? it.x0 + 8 : it.x1 + 10}" y="${it.y + 4}" class="${inside ? 'lin' : 'lout'}"${sel ? ' font-weight="700"' : ''}>${esc(e.t)}</text>`; }
+      o += '</g>';
+    }
+    o += `<rect x="0" y="0" width="${lg}" height="${H}" fill="var(--bg)"/><line x1="${lg}" x2="${lg}" y1="0" y2="${H}" class="ltk"/>`;
+    lanes.forEach(l => { o += `<circle cx="13" cy="${l.y + l.h / 2}" r="5" fill="${COL[l.c]}"/><text x="23" y="${l.y + l.h / 2 + 4}" class="lln">${l.c}</text>`; });
+    if (!lanes.length) o += `<text x="${lg + 16}" y="${TOP + 36}" class="ltl">Nessun tema selezionato.</text>`;
+    svg.innerHTML = o;
+  }
+  function detail() {
+    const d = host.querySelector('#ldet'); if (LV.sel == null || !all[LV.sel]) { d.innerHTML = ''; return; }
+    const e = all[LV.sel], tgt = e.nota ? resolve(e.nota) : null;
+    d.innerHTML = `<div class="card"><span class="tag" style="--c:${COL[e.c]}">${e.c}</span><h3 style="margin:6px 0">${esc(e.t)}</h3>
+     <p class="small" style="margin:0">${esc(dstr(e.a))}${isSpan(e) ? ' → ' + esc(dstr(e.b)) : ''} · ${CERT[e.cert]}${e.appr ? ', data indicativa' : ''}${e.serie ? ' · ' + esc(e.serie) : ''}</p>
+     ${e.d ? `<p>${esc(e.d)}</p>` : ''}<div class="grp">${tgt ? `<a class="btn pri sm" href="#n/${encodeURIComponent(tgt)}">Apri nota</a>` : ''}<button class="btn sm" data-c="a">Confronta come primo</button><button class="btn sm" data-c="b">come secondo</button><button class="btn sm" data-c="x">Chiudi</button></div></div>`;
+    d.querySelector('.grp').onclick = ev => { const b = ev.target.closest('[data-c]'); if (!b) return; const c = b.dataset.c; if (c === 'x') { LV.sel = null; draw(); detail(); return; } const v = 'e:' + e.id; if (c === 'a') LV.cmpA = v; else LV.cmpB = v; fillCmp(); cmp(); host.querySelector('#lca').scrollIntoView({ block: 'center', behavior: 'smooth' }); };
+  }
+  const series = [...new Set(all.map(e => e.serie).filter(Boolean))];
+  function fillCmp() {
+    const o = '<option value="">Scegli…</option><optgroup label="Serie">' + series.map(s => `<option value="s:${esc(s)}">${esc(s)}</option>`).join('') + '</optgroup><optgroup label="Eventi">' + all.filter(e => e.a.era !== 'M').map(e => `<option value="e:${e.id}">${esc(e.t)}</option>`).join('') + '</optgroup>';
+    for (const [id, k] of [['#lca', 'cmpA'], ['#lcb', 'cmpB']]) { const s = host.querySelector(id); s.innerHTML = o; s.value = LV[k]; }
+  }
+  function span(v) {
+    if (!v) return null;
+    if (v.startsWith('s:')) { const s = v.slice(2), es = all.filter(e => e.serie === s && e.a.era !== 'M'); if (!es.length) return null; return { name: s, a: Math.min(...es.map(e => absY(e))), b: Math.max(...es.map(e => absY(e, true))), es, est: es.some(e => e.appr) }; }
+    const e = all[+v.slice(2)]; return e ? { name: e.t, a: absY(e), b: absY(e, true), es: [e], est: !!e.appr } : null;
+  }
+  function cmp() {
+    const s = host.querySelector('#lcmp'), W = host.querySelector('#lcw').clientWidth; if (!W) return;
+    const fmt = n => { n = Math.abs(n); return n < 1 ? Math.round(n * 420) + ' giorni' : (n < 10 ? n.toFixed(1).replace('.', ',') : Math.round(n)) + ' anni'; };
+    const lab = v => { let a = 0; for (let j = 1; j < eras.length; j++) { const L2 = eras[j].len; if (v <= a + L2 || j === eras.length - 1) { const y = Math.round(v - a + (eras[j].start ?? 0)); return eras[j].id === 'VD' ? String(y) : short(eras[j]).replace(' Era', '') + '·' + y; } a += L2; } return ''; };
+    const A = span(LV.cmpA), B = span(LV.cmpB);
+    if (!A || !B) { s.setAttribute('viewBox', `0 0 ${W} 60`); s.style.height = '60px'; s.innerHTML = `<text x="12" y="34" class="ltl">Scegli due eventi o due serie.</text>`; host.querySelector('#lst').innerHTML = ''; host.querySelector('#lcn').textContent = ''; return; }
+    const sets = [A, B].map(x => ({ ...x, o: LV.align ? x.a : 0 })); const lo = Math.min(...sets.map(x => x.a - x.o)), hi = Math.max(...sets.map(x => x.b - x.o)), pad = Math.max((hi - lo) * .06, .5);
+    const L = 12, Rr = W - 12, sx = v => L + (v - (lo - pad)) / ((hi + pad) - (lo - pad)) * (Rr - L), H = 170; let o = '';
+    const st = niceStep((Rr - L) / ((hi - lo + 2 * pad) || 1) * 1.4);
+    for (let v = Math.ceil((lo - pad) / st) * st; v <= hi + pad; v += st) { const x = sx(v); o += `<line x1="${x}" x2="${x}" y1="10" y2="${H - 22}" class="ltk"/><text x="${x}" y="${H - 6}" text-anchor="middle" class="ltl">${LV.align ? '+' + Math.round(v) : esc(lab(v))}</text>`; }
+    sets.forEach((x, i) => { const y = 34 + i * 58, c = i ? '#18a862' : '#c99210', x0 = sx(x.a - x.o), x1 = sx(x.b - x.o);
+      o += `<text x="12" y="${y - 12}" class="lln">${esc(x.name)}</text>` + (x1 - x0 > 3 ? `<rect x="${x0}" y="${y - 7}" width="${x1 - x0}" height="14" rx="7" fill="${c}"/>` : `<rect x="${x0 - 6}" y="${y - 6}" width="12" height="12" transform="rotate(45 ${x0} ${y})" fill="${c}"/>`);
+      x.es.forEach(e => { const ex = sx(absY(e) - x.o); o += `<line x1="${ex}" x2="${ex}" y1="${y + 9}" y2="${y + 16}" stroke="${c}" stroke-width="2"/>`; }); });
+    s.setAttribute('viewBox', `0 0 ${W} ${H}`); s.style.height = H + 'px'; s.innerHTML = o;
+    const dA = A.b - A.a, dB = B.b - B.a, gap = B.a - A.a, ov = Math.max(0, Math.min(A.b, B.b) - Math.max(A.a, B.a));
+    host.querySelector('#lst').innerHTML = `<div><span>Durata · ${esc(A.name)}</span><b>${dA ? fmt(dA) : 'un giorno'}</b></div><div><span>Durata · ${esc(B.name)}</span><b>${dB ? fmt(dB) : 'un giorno'}</b></div><div><span>Tra i due inizi</span><b>${gap ? fmt(gap) : 'stesso momento'}</b></div><div><span>${ov > 0 ? 'Sovrapposizione' : 'Rapporto di durata'}</span><b>${ov > 0 ? fmt(ov) : (dA && dB ? (Math.max(dA, dB) / Math.min(dA, dB)).toFixed(1).replace('.', ',') + '×' : '—')}</b></div>`;
+    let est = A.est || B.est; { const l = Math.min(A.a, B.a), h = Math.max(A.a, B.a); let a = 0; for (let j = 1; j < eras.length; j++) { const e0 = a, e1 = a + eras[j].len; if (e1 > l && e0 < h && eras[j].stima && !(l >= e0 && h <= e1)) est = true; a = e1; } }
+    host.querySelector('#lcn').textContent = (gap > 0 ? `«${B.name}» comincia ${fmt(gap)} dopo «${A.name}». ` : gap < 0 ? `«${B.name}» comincia ${fmt(gap)} prima di «${A.name}». ` : '') + (est ? 'Il calcolo attraversa ere di durata stimata o date indicative: prendilo come orientativo.' : '');
+  }
+  /* gesti */
+  const pts = new Map(); let g0 = null, moved = false;
+  let downT = null;
+  svg.addEventListener('pointerdown', ev => { downT = pts.size ? null : ev.target.closest('[data-id]'); svg.setPointerCapture(ev.pointerId); pts.set(ev.pointerId, ev.clientX); moved = false;
+    const xs = [...pts.values()], r = svg.getBoundingClientRect();
+    g0 = xs.length === 1 ? { x: xs[0], tx: LV.tx } : { d: Math.abs(xs[0] - xs[1]) || 1, k: LV.k, mid: (xs[0] + xs[1]) / 2 - r.left, u: ((xs[0] + xs[1]) / 2 - r.left - LG() - LV.tx) / (plotW() * LV.k) }; });
+  svg.addEventListener('pointermove', ev => { if (!pts.has(ev.pointerId) || !g0) return; pts.set(ev.pointerId, ev.clientX); const xs = [...pts.values()];
+    if (xs.length >= 2 && g0.d) { moved = true; setK(g0.k * Math.abs(xs[0] - xs[1]) / g0.d, g0.mid, g0.u); }
+    else if (xs.length === 1 && g0.x != null) { const dx = xs[0] - g0.x; if (Math.abs(dx) > 4) moved = true; LV.tx = g0.tx + dx; clamp(); draw(); } });
+  const up = ev => { if (ev.type === 'pointerup' && pts.size === 1 && !moved && downT) { LV.sel = +downT.dataset.id; draw(); detail(); host.querySelector('#ldet').scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } pts.delete(ev.pointerId); const xs = [...pts.values()]; g0 = xs.length === 1 ? { x: xs[0], tx: LV.tx } : null; };
+  svg.addEventListener('pointerup', up); svg.addEventListener('pointercancel', up);
+  fig.addEventListener('wheel', ev => { ev.preventDefault(); const r = svg.getBoundingClientRect(); if (Math.abs(ev.deltaX) > Math.abs(ev.deltaY)) { LV.tx -= ev.deltaX; clamp(); draw(); } else setK(LV.k * (ev.deltaY < 0 ? 1.25 : .8), ev.clientX - r.left); }, { passive: false });
+  host.querySelector('#lzi').onclick = () => setK(LV.k * 1.6, plotW() / 2 + LG());
+  host.querySelector('#lzo').onclick = () => setK(LV.k / 1.6, plotW() / 2 + LG());
+  host.querySelector('#lzr').onclick = () => { LV.k = 1; LV.tx = 0; draw(); };
+  const scale = eq => { LV.equal = eq; LV.k = 1; LV.tx = 0; host.querySelector('#lse').setAttribute('aria-pressed', eq); host.querySelector('#lsp').setAttribute('aria-pressed', !eq); draw(); };
+  host.querySelector('#lse').onclick = () => scale(true); host.querySelector('#lsp').onclick = () => scale(false);
+  host.querySelector('#ler').onclick = ev => { const b = ev.target.closest('[data-era]'); if (!b) return; const i = +b.dataset.era, cu = cum(), w = widths(); zoomTo(cu[i], cu[i] + w[i]); };
+  host.querySelector('#lca').onchange = ev => { LV.cmpA = ev.target.value; cmp(); };
+  host.querySelector('#lcb').onchange = ev => { LV.cmpB = ev.target.value; cmp(); };
+  host.querySelector('#lal0').onclick = () => { LV.align = false; host.querySelector('#lal0').setAttribute('aria-pressed', true); host.querySelector('#lal1').setAttribute('aria-pressed', false); cmp(); };
+  host.querySelector('#lal1').onclick = () => { LV.align = true; host.querySelector('#lal0').setAttribute('aria-pressed', false); host.querySelector('#lal1').setAttribute('aria-pressed', true); cmp(); };
+  if (!LV.cmpA && series.includes('Guerra elfica')) LV.cmpA = 's:Guerra elfica';
+  if (!LV.cmpB && series.includes('Grande Guerra')) LV.cmpB = 's:Grande Guerra';
+  fillCmp();
+  if (lineView.ro) lineView.ro.disconnect();
+  lineView.ro = new ResizeObserver(() => { clamp(); draw(); cmp(); }); lineView.ro.observe(fig);
+  return { focusSerie(s) { const es = all.filter(e => e.serie === s); if (!es.length) return; const u0 = Math.min(...es.map(e => U(e))), u1 = Math.max(...es.map(e => U(e, true))); const p = Math.max((u1 - u0) * .15, total() / 400); zoomTo(u0 - p, u1 + p); }, redraw() { draw(); detail(); cmp(); } };
+}
+
 function vCrono() {
   setTab('cronologia');
-  const { eras, ev } = cronoData(); const series = [...new Set(ev.map(e => e.serie).filter(Boolean))];
-  const vis = e => TL.cats.has(e.c) && TL.certs.has(e.cert) && (!TL.serie || e.serie === TL.serie) && (!TL.q || norm(e.t + ' ' + e.d).includes(TL.q));
+  const mode = store.get('cronoMode', 'elenco');
+  view.classList.toggle('wide', mode === 'linea');
+  const { eras, ev, ei } = cronoData(); const series = [...new Set(ev.map(e => e.serie).filter(Boolean))];
+  const vis = e => TL.cats.has(e.c) && TL.certs.has(e.cert) && (mode === 'linea' || !TL.serie || e.serie === TL.serie);
   const items = ev.filter(vis);
-  let body = '';
-  for (const er of eras) { const es = items.filter(e => e.a.era === er.id); if (!es.length) continue;
-    body += `<div class="era">${esc(er.nome)}</div>` + es.map(e => { const tgt = e.nota ? resolve(e.nota) : null; const inner = `<time>${esc(dstr(e.a))}${e.b && (e.b.y !== e.a.y || e.b.m !== e.a.m) ? ' → ' + esc(dstr(e.b)) : ''} · ${CERT[e.cert]}${e.appr ? ', data indicativa' : ''}</time><b>${esc(e.t)}</b>${e.d ? `<p>${esc(e.d)}</p>` : ''}`;
-      return `<div class="ev${e.appr ? ' appr' : ''}" style="--c:${COL[e.c]}">${tgt ? `<a href="#n/${encodeURIComponent(tgt)}">${inner}</a>` : inner}</div>`; }).join(''); }
   view.innerHTML = `<h1>Cronologia</h1>
+  <div class="seg"><button data-m="elenco" aria-pressed="${mode === 'elenco'}">Elenco</button><button data-m="linea" aria-pressed="${mode === 'linea'}">Linea del tempo</button></div>
   <div class="chips" id="tc">${CATS.map(c => `<button class="chip" data-c="${c}" aria-pressed="${TL.cats.has(c)}" style="--c:${COL[c]}"><i></i>${c}</button>`).join('')}</div>
   <div class="chips" id="tf">${Object.entries(CERT).map(([k, v]) => `<button class="chip" data-f="${k}" aria-pressed="${TL.certs.has(k)}" style="--c:var(--mute)"><i></i>${v}</button>`).join('')}
-  <select id="ts" aria-label="Serie"><option value="">Tutte le serie</option>${series.map(s => `<option${s === TL.serie ? ' selected' : ''}>${esc(s)}</option>`).join('')}</select></div>
-  <p class="small">${items.length} di ${ev.length} eventi. Tocca un evento per aprire la sua nota.</p>
-  <div class="tl">${body || '<p class="small">Nessun evento con questi filtri.</p>'}</div>`;
+  <select id="ts" aria-label="Serie"><option value="">${mode === 'linea' ? 'Evidenzia una serie' : 'Tutte le serie'}</option>${series.map(s => `<option${s === TL.serie ? ' selected' : ''}>${esc(s)}</option>`).join('')}</select></div>
+  <p class="small">${items.length} di ${ev.length} eventi.${mode === 'elenco' ? ' Tocca un evento per aprire la sua nota.' : ''}</p>
+  <div id="cbody"></div>`;
+  const cb = $('#cbody'); let lv = null;
+  if (mode === 'linea') lv = lineView(cb, eras, ev, items, ei);
+  else {
+    let body = '';
+    for (const er of eras) { const es = items.filter(e => e.a.era === er.id); if (!es.length) continue;
+      body += `<div class="era">${esc(er.nome)}</div>` + es.map(e => { const tgt = e.nota ? resolve(e.nota) : null; const inner = `<time>${esc(dstr(e.a))}${e.b && (e.b.y !== e.a.y || e.b.m !== e.a.m) ? ' → ' + esc(dstr(e.b)) : ''} · ${CERT[e.cert]}${e.appr ? ', data indicativa' : ''}</time><b>${esc(e.t)}</b>${e.d ? `<p>${esc(e.d)}</p>` : ''}`;
+        return `<div class="ev${e.appr ? ' appr' : ''}" style="--c:${COL[e.c]}">${tgt ? `<a href="#n/${encodeURIComponent(tgt)}">${inner}</a>` : inner}</div>`; }).join(''); }
+    cb.innerHTML = `<div class="tl">${body || '<p class="small">Nessun evento con questi filtri.</p>'}</div>`;
+  }
+  view.querySelector('.seg').onclick = e => { const b = e.target.closest('[data-m]'); if (!b) return; store.set('cronoMode', b.dataset.m); vCrono(); };
   $('#tc').onclick = e => { const b = e.target.closest('[data-c]'); if (!b) return; const c = b.dataset.c; TL.cats.has(c) ? TL.cats.delete(c) : TL.cats.add(c); vCrono(); };
   $('#tf').onclick = e => { const b = e.target.closest('[data-f]'); if (!b) return; const c = b.dataset.f; TL.certs.has(c) ? TL.certs.delete(c) : TL.certs.add(c); vCrono(); };
-  $('#ts').onchange = e => { TL.serie = e.target.value; vCrono(); };
+  $('#ts').onchange = e => { TL.serie = e.target.value; if (TL.serie && store.get('cronoMode', 'elenco') === 'linea') LV._focus = TL.serie; vCrono(); };
+  if (lv && LV._focus) { const f = LV._focus; LV._focus = null; requestAnimationFrame(() => lv.focusSerie(f)); }
 }
 
 /* ---------- impostazioni e primo avvio ---------- */
