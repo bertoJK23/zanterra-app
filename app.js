@@ -1,5 +1,5 @@
 /* Zanterra: consultazione delle note del vault dal telefono.
-   Legge le note dalla repository GitHub privata con un token di sola lettura salvato
+   Legge (e, se sbloccata, modifica) le note della repository GitHub privata con un token salvato
    solo su questo dispositivo. Nessun server, nessuna copia delle note altrove. */
 (() => {
 'use strict';
@@ -161,7 +161,7 @@ async function hydrateImages(root) {
 }
 
 /* ---------- viste ---------- */
-function setTab(t) { view.classList.remove('wide'); document.querySelectorAll('nav.tabs a').forEach(a => a.classList.toggle('on', a.dataset.t === t)); }
+function setTab(t) { view.classList.remove('wide'); document.body.classList.remove('editing'); const fb = document.getElementById('fab'); if (fb) fb.remove(); document.querySelectorAll('nav.tabs a').forEach(a => a.classList.toggle('on', a.dataset.t === t)); }
 function recent(path) { const r = store.get('recent', []).filter(p => p !== path); r.unshift(path); store.set('recent', r.slice(0, 12)); }
 function plain(b) { return b.replace(/!\[\[[^\]]*\]\]/g, '').replace(/\[\[([^\]|]*\|)?([^\]]*)\]\]/g, '$2').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[*_`=>#|]/g, ' ').replace(/\s+/g, ' ').trim(); }
 function snippet(n) { const t = plain(n.body.replace(/^#+.*$/gm, '')); return t.length > 120 ? t.slice(0, 118) + '…' : t; }
@@ -191,6 +191,7 @@ function vNote(path) {
   <article class="note">${n.size === 0 || !n.body.trim() ? '<p class="vuota">Questa nota è ancora vuota.</p>' : renderMD(n.body)}</article>
   ${back.length ? `<h2>Citata in</h2><ul class="list">${back.map(b => noteItem(b, '')).join('')}</ul>` : ''}`;
   hydrateImages(view); window.scrollTo(0, 0);
+  const fb = document.createElement('button'); fb.id = 'fab'; fb.className = 'fab'; fb.setAttribute('aria-label', 'Modifica la nota'); fb.innerHTML = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M14 6l4 4"/></svg>'; fb.onclick = () => startEdit(path); document.body.appendChild(fb);
 }
 
 function vSearch(q) {
@@ -216,7 +217,8 @@ function vExplore() {
   const count = d => d.notes.length + [...d.dirs.values()].reduce((a, x) => a + count(x), 0);
   const draw = (d, depth) => [...d.dirs.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([k, v]) => `<details${depth === 0 && k === 'ZANTERRA' ? ' open' : ''}><summary>${esc(k)} <span class="small">(${count(v)})</span></summary><ul>${draw(v, depth + 1)}</ul></details>`).join('') +
     `<ul class="list">${d.notes.sort((a, b) => a.title.localeCompare(b.title)).map(n => noteItem(n, n.size === 0 ? 'Nota ancora vuota' : '')).join('')}</ul>`;
-  view.innerHTML = `<h1>Esplora</h1>${draw(root, 0)}`;
+  view.innerHTML = `<h1>Esplora</h1>${ED.unlocked ? '<p><button class="btn sm" id="nn">+ Nuova nota</button></p>' : ''}${draw(root, 0)}`;
+  const nb = $('#nn'); if (nb) nb.onclick = () => newNote('');
 }
 
 /* ---------- cronologia ---------- */
@@ -433,6 +435,7 @@ function vSettings(first, msg) {
    <button class="btn pri" type="submit">${first ? 'Collega e scarica le note' : 'Salva e aggiorna'}</button>
   </form>
   <div id="pw" hidden><div class="prog" id="prog"><i></i></div><p class="small" id="progl"></p></div>
+  ${first ? '' : `<h2>Modifica delle note</h2><p class="small">Per modificare le note dall'app (matita in basso a destra in ogni nota) il token deve avere anche il permesso di scrittura: su GitHub, nelle impostazioni del token, imposta "Contents" su "Read and write". Le modifiche vengono salvate direttamente nella repository e Obsidian le riceve alla prossima sincronizzazione.</p>`}
   ${first ? '' : `<h2>Dati sul dispositivo</h2><p class="small">Le note scaricate restano su questo telefono per l'uso offline.</p><button class="btn" id="wipe">Cancella note e token da questo dispositivo</button>`}
   <h2>Note escluse</h2><p class="small">Non vengono nemmeno scaricate: ${EXCLUDE_DIRS.slice(0, 3).map(esc).join(', ')} e i link musicali. Per nascondere una singola nota aggiungi nelle sue proprietà <code>app: false</code>.</p>`;
   $('#f').onsubmit = async ev => {
@@ -444,10 +447,160 @@ function vSettings(first, msg) {
   const w = $('#wipe'); if (w) w.onclick = async () => { await clearAll(); localStorage.removeItem('zt.cfg'); localStorage.removeItem('zt.recent'); localStorage.removeItem('zt.lastSync'); S.notes.clear(); vSettings(true); };
 }
 
+/* ---------- modifica delle note ---------- */
+/* Il blocco con password serve solo a evitare modifiche per sbaglio: la vera protezione è il token,
+   che deve avere il permesso di scrittura (Contents: Read and write) sulla repository del vault. */
+const EDIT_PASS = '1234';
+const ED = { unlocked: false, dirty: false, path: null, sha: null, orig: '' };
+const segs = p => p.split('/').map(encodeURIComponent).join('/');
+function utf8b64(str) { const u = new TextEncoder().encode(str); let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); }
+async function ghw(method, path, body) {
+  const c = cfg();
+  const r = await fetch(`https://api.github.com/repos/${c.repo}/contents/${segs(path)}`, { method, headers: { Authorization: `Bearer ${c.token}`, Accept: 'application/vnd.github+json', 'Content-Type': 'application/json' }, body: JSON.stringify({ ...body, branch: c.branch }) });
+  if (r.ok) return r.json();
+  if (r.status === 401) throw new Error('Il token non è valido o è scaduto.');
+  if (r.status === 403 || r.status === 404) throw new Error('Il token non ha il permesso di scrittura. Su GitHub modifica il token e imposta "Contents" su "Read and write".');
+  if (r.status === 409 || r.status === 422) throw new Error('La nota è stata modificata altrove nel frattempo. Premi ⟳ per aggiornare e riprova (la bozza resta salvata).');
+  throw new Error('Errore di GitHub durante il salvataggio: ' + r.status);
+}
+async function afterWrite(changes) {
+  /* changes: [{path, sha, size, text?, b64?, del?}] aggiorna albero e cache locale senza riscaricare tutto */
+  for (const ch of changes) {
+    const i = S.tree.findIndex(e => e.path === ch.path);
+    if (ch.del) { if (i >= 0) S.tree.splice(i, 1); continue; }
+    const e = { path: ch.path, sha: ch.sha, size: ch.size }; if (i >= 0) S.tree[i] = e; else S.tree.push(e);
+    await putB(ch.sha, ch.text != null ? ch.text : ch.b64);
+  }
+  await putM('tree', S.tree); await loadCache();
+}
+async function rawText(path) { const e = S.tree.find(x => x.path === path); if (!e) return { text: '', sha: null }; const t = await getB(e.sha); return { text: t ?? '', sha: e.sha }; }
+const folders = () => [...new Set(S.tree.filter(e => /\.md$/i.test(e.path)).map(e => e.path.includes('/') ? e.path.slice(0, e.path.lastIndexOf('/')) : ''))].sort();
+
+function sheet(html) {
+  const d = document.createElement('dialog'); d.className = 'sheet'; d.innerHTML = html; document.body.appendChild(d);
+  d.addEventListener('close', () => d.remove()); d.showModal(); return d;
+}
+function askPass() {
+  return new Promise(res => {
+    const d = sheet(`<form method="dialog"><h3>Modifica delle note</h3><label>Password<input id="pp" type="password" inputmode="numeric" autocomplete="off"></label><p class="err" id="pe" hidden>Password errata.</p><div class="grp end"><button class="btn" type="button" id="pno">Annulla</button><button class="btn pri" id="pok">Sblocca</button></div></form>`);
+    d.querySelector('#pno').onclick = () => d.close();
+    const inp = d.querySelector('#pp'); setTimeout(() => inp.focus(), 50);
+    d.querySelector('form').onsubmit = ev => { ev.preventDefault(); if (inp.value === EDIT_PASS) { ED.unlocked = true; d.close(); res(true); } else { d.querySelector('#pe').hidden = false; inp.select(); } };
+    d.addEventListener('close', () => res(ED.unlocked));
+  });
+}
+async function startEdit(path) { if (!ED.unlocked && !(await askPass())) return; location.hash = 'e/' + encodeURIComponent(path); }
+
+const draftKey = p => 'draft.' + p;
+async function vEdit(path) {
+  setTab(''); document.body.classList.add('editing');
+  const { text, sha } = await rawText(path);
+  ED.path = path; ED.sha = sha; ED.orig = text; ED.dirty = false;
+  const draft = store.get(draftKey(path), null);
+  view.innerHTML = `<div class="edbar"><button class="ib" id="ex" aria-label="Chiudi">✕</button><b class="edt">${esc(base(path))}</b><button class="ib" id="epv" aria-label="Anteprima" aria-pressed="false"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></button><button class="btn pri sm" id="esv">Salva</button></div>
+  <div class="edtools" id="etl"><button data-a="b"><b>B</b></button><button data-a="i"><i>I</i></button><button data-a="h">H</button><button data-a="ul">•</button><button data-a="ln">[[ ]]</button><button data-a="img" aria-label="Inserisci immagine"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 17l-5-5-9 8"/></svg></button><button data-a="more" aria-label="Altre azioni">⋯</button></div>
+  ${draft != null && draft !== text ? `<div class="card small" id="edr">C'è una bozza non salvata di questa nota. <button class="btn sm" id="edry">Ripristina bozza</button> <button class="btn sm" id="edrn">Scarta</button></div>` : ''}
+  <textarea id="eta" spellcheck="true" autocapitalize="sentences"></textarea>
+  <article class="note" id="epa" hidden></article>
+  <div class="sugg" id="esg" hidden></div>
+  <input type="file" id="efi" accept="image/*" hidden>`;
+  const ta = $('#eta'); ta.value = text;
+  const fit = () => { ta.style.height = 'auto'; ta.style.height = Math.max(ta.scrollHeight, window.innerHeight * 0.6) + 'px'; };
+  const mark = () => { ED.dirty = ta.value !== ED.orig; $('#esv').disabled = !ED.dirty; clearTimeout(ED.dt); ED.dt = setTimeout(() => { if (ED.dirty) store.set(draftKey(path), ta.value); else localStorage.removeItem('zt.' + draftKey(path)); }, 400); };
+  fit(); mark();
+  if ($('#edry')) { $('#edry').onclick = () => { ta.value = draft; $('#edr').remove(); fit(); mark(); }; $('#edrn').onclick = () => { localStorage.removeItem('zt.' + draftKey(path)); $('#edr').remove(); }; }
+  ta.addEventListener('input', () => { fit(); mark(); suggest(); });
+  ta.addEventListener('click', suggest); ta.addEventListener('keyup', e => { if (/Arrow/.test(e.key)) suggest(); });
+  const wrap = (a, b, ph) => { const s = ta.selectionStart, e = ta.selectionEnd, sel = ta.value.slice(s, e) || ph; ta.setRangeText(a + sel + b, s, e, 'end'); if (s === e) { ta.selectionStart = s + a.length; ta.selectionEnd = s + a.length + sel.length; } ta.focus(); ta.dispatchEvent(new Event('input')); };
+  const linePre = (fn) => { const s = ta.selectionStart; const ls = ta.value.lastIndexOf('\n', s - 1) + 1; let le = ta.value.indexOf('\n', s); if (le < 0) le = ta.value.length; const line = ta.value.slice(ls, le); const nl = fn(line); ta.setRangeText(nl, ls, le, 'end'); ta.focus(); ta.dispatchEvent(new Event('input')); };
+  const insert = t => { ta.setRangeText(t, ta.selectionStart, ta.selectionEnd, 'end'); ta.focus(); ta.dispatchEvent(new Event('input')); };
+  $('#etl').onclick = e => {
+    const b = e.target.closest('[data-a]'); if (!b) return; const a = b.dataset.a;
+    if (a === 'b') wrap('**', '**', 'testo'); else if (a === 'i') wrap('*', '*', 'testo');
+    else if (a === 'h') linePre(l => { const m = l.match(/^(#{1,6})\s+(.*)$/); if (!m) return '## ' + l; return m[1].length >= 4 ? m[2] : '#'.repeat(m[1].length + 1) + ' ' + m[2]; });
+    else if (a === 'ul') linePre(l => /^\s*-\s/.test(l) ? l.replace(/^(\s*)-\s/, '$1') : '- ' + l);
+    else if (a === 'ln') { wrap('[[', ']]', ''); suggest(); }
+    else if (a === 'img') $('#efi').click();
+    else if (a === 'more') moreMenu(path);
+  };
+  /* suggerimenti per i link [[...]] */
+  function suggest() {
+    const box = $('#esg'); const before = ta.value.slice(0, ta.selectionStart); const m = before.match(/\[\[([^\]\n|#]*)$/);
+    if (!m) { box.hidden = true; return; }
+    const q = norm(m[1]); const list = [...S.notes.values()].filter(n => !q || norm(n.title).includes(q)).sort((a, b) => (norm(a.title).startsWith(q) ? 0 : 1) - (norm(b.title).startsWith(q) ? 0 : 1) || a.title.localeCompare(b.title)).slice(0, 8);
+    if (!list.length) { box.hidden = true; return; }
+    box.innerHTML = list.map(n => `<button data-t="${esc(n.title)}">${esc(n.title)}</button>`).join(''); box.hidden = false;
+    box.onclick = ev => { const b = ev.target.closest('[data-t]'); if (!b) return; const s = ta.selectionStart - m[1].length; const after = ta.value.slice(ta.selectionStart); const close = after.startsWith(']]') ? '' : ']]'; ta.setRangeText(b.dataset.t + close, s, ta.selectionStart, 'end'); if (!close) ta.selectionStart = ta.selectionEnd = ta.selectionStart + 2; box.hidden = true; ta.focus(); ta.dispatchEvent(new Event('input')); box.hidden = true; };
+  }
+  $('#efi').onchange = async ev => {
+    const f = ev.target.files[0]; if (!f) return; ev.target.value = '';
+    const name0 = f.name.replace(/[\\/#^|\[\]]/g, '-'); let name = name0, k = 1;
+    while (S.tree.some(e => e.path === 'Immagini/' + name)) { name = name0.replace(/(\.\w+)$/, ` ${++k}$1`); }
+    const b64 = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(',')[1]); r.onerror = rej; r.readAsDataURL(f); });
+    toast('Caricamento immagine…');
+    try { const r = await ghw('PUT', 'Immagini/' + name, { message: `Immagine aggiunta dall'app: ${name}`, content: b64 }); S.tree.push({ path: r.content.path, sha: r.content.sha, size: r.content.size }); await putB(r.content.sha, b64); await putM('tree', S.tree); S.imgs.set(norm(name), { path: r.content.path, sha: r.content.sha }); insert(`![[${name}]]`); toast('Immagine caricata in Immagini/'); }
+    catch (e) { toast(e.message, true); }
+  };
+  $('#epv').onclick = () => { const on = $('#epv').getAttribute('aria-pressed') !== 'true'; $('#epv').setAttribute('aria-pressed', on); ta.hidden = on; $('#etl').hidden = on; const pa = $('#epa'); pa.hidden = !on; if (on) { pa.innerHTML = renderMD(parseFM(ta.value).body); hydrateImages(pa); } };
+  $('#ex').onclick = () => { if (ED.dirty && !confirm('Uscire senza salvare? La bozza resta salvata su questo dispositivo.')) return; ED.dirty = false; location.hash = 'n/' + encodeURIComponent(path); };
+  $('#esv').onclick = async () => {
+    const btn = $('#esv'); btn.disabled = true; btn.textContent = 'Salvo…';
+    try {
+      const txt = ta.value; const r = await ghw('PUT', path, { message: `Modifica dall'app: ${base(path)}`, content: utf8b64(txt), ...(ED.sha ? { sha: ED.sha } : {}) });
+      await afterWrite([{ path, sha: r.content.sha, size: r.content.size, text: txt }]);
+      ED.sha = r.content.sha; ED.orig = txt; ED.dirty = false; localStorage.removeItem('zt.' + draftKey(path)); toast('Nota salvata');
+    } catch (e) { toast(e.message, true); }
+    btn.textContent = 'Salva'; mark();
+  };
+}
+function moreMenu(path) {
+  const d = sheet(`<h3>${esc(base(path))}</h3><div class="menu"><button data-m="mv">Rinomina o sposta</button><button data-m="new">Nuova nota</button><button data-m="undo">Annulla le modifiche non salvate</button><button data-m="del" class="err">Elimina nota</button><button data-m="x">Chiudi</button></div>`);
+  d.querySelector('.menu').onclick = async e => {
+    const m = e.target.closest('[data-m]')?.dataset.m; if (!m) return; d.close();
+    if (m === 'undo') { const ta = $('#eta'); ta.value = ED.orig; ta.dispatchEvent(new Event('input')); }
+    if (m === 'new') newNote(path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '');
+    if (m === 'mv') moveNote(path);
+    if (m === 'del') {
+      if (!confirm(`Eliminare definitivamente «${base(path)}»? I link che puntano a questa nota resteranno vuoti.`)) return;
+      try { await ghw('DELETE', path, { message: `Nota eliminata dall'app: ${base(path)}`, sha: ED.sha }); await afterWrite([{ path, del: true }]); localStorage.removeItem('zt.' + draftKey(path)); ED.dirty = false; toast('Nota eliminata'); location.hash = 'esplora'; }
+      catch (er) { toast(er.message, true); }
+    }
+  };
+}
+function pathForm(title, folder, name, okLabel) {
+  return new Promise(res => {
+    const d = sheet(`<form method="dialog"><h3>${esc(title)}</h3><label>Cartella<input id="pf" list="pfl" value="${esc(folder)}" autocapitalize="off" placeholder="Cartella principale"></label><datalist id="pfl">${folders().map(f => `<option value="${esc(f)}">`).join('')}</datalist><label>Nome della nota<input id="pn" value="${esc(name)}"></label><p class="err" id="pfe" hidden></p><div class="grp end"><button class="btn" type="button" id="pfx">Annulla</button><button class="btn pri" id="pfo">${esc(okLabel)}</button></div></form>`);
+    d.querySelector('#pfx').onclick = () => d.close();
+    let done = false;
+    d.querySelector('form').onsubmit = ev => { ev.preventDefault(); const f = d.querySelector('#pf').value.trim().replace(/^\/+|\/+$/g, ''); const n = d.querySelector('#pn').value.trim().replace(/[\\/#^|\[\]:]/g, '-').replace(/\.md$/i, ''); const p = (f ? f + '/' : '') + n + '.md'; const er = d.querySelector('#pfe');
+      if (!n) { er.textContent = 'Scrivi un nome.'; er.hidden = false; return; } if (S.tree.some(e => e.path === p)) { er.textContent = 'Esiste già una nota con questo nome in questa cartella.'; er.hidden = false; return; }
+      done = true; d.close(); res(p); };
+    d.addEventListener('close', () => { if (!done) res(null); });
+  });
+}
+async function newNote(folder) {
+  if (!ED.unlocked && !(await askPass())) return;
+  const p = await pathForm('Nuova nota', folder ?? '', '', 'Crea'); if (!p) return;
+  try { const r = await ghw('PUT', p, { message: `Nuova nota dall'app: ${base(p)}`, content: '' }); await afterWrite([{ path: p, sha: r.content.sha, size: 0, text: '' }]); location.hash = 'e/' + encodeURIComponent(p); }
+  catch (e) { toast(e.message, true); }
+}
+async function moveNote(path) {
+  const ta = $('#eta'); const txt = ta ? ta.value : (await rawText(path)).text;
+  const p = await pathForm('Rinomina o sposta', path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '', base(path), 'Conferma'); if (!p) return;
+  try {
+    const r = await ghw('PUT', p, { message: `Nota spostata dall'app: ${path} → ${p}`, content: utf8b64(txt) });
+    await ghw('DELETE', path, { message: `Nota spostata dall'app: ${path} → ${p}`, sha: ED.sha });
+    await afterWrite([{ path: p, sha: r.content.sha, size: r.content.size, text: txt }, { path, del: true }]);
+    localStorage.removeItem('zt.' + draftKey(path)); ED.dirty = false; toast('Nota spostata. I link con il vecchio nome vanno aggiornati a mano.'); location.hash = 'e/' + encodeURIComponent(p);
+  } catch (e) { toast(e.message, true); }
+}
+function toast(m, err) { document.querySelectorAll('.toast').forEach(t => t.remove()); const t = document.createElement('div'); t.className = 'toast' + (err ? ' bad' : ''); t.textContent = m; document.body.appendChild(t); setTimeout(() => t.remove(), err ? 7000 : 2500); }
+
 /* ---------- router ---------- */
 function route() {
   if (!cfg().token) { vSettings(true); return; }
   const h = decodeURIComponent(location.hash.slice(1));
+  if (h.startsWith('e/')) { if (ED.unlocked) vEdit(h.slice(2)); else { location.hash = 'n/' + encodeURIComponent(h.slice(2)); } return; }
   if (h.startsWith('n/')) vNote(h.slice(2));
   else if (h.startsWith('q/')) vSearch(h.slice(2));
   else if (h === 'esplora') vExplore();
@@ -455,7 +608,9 @@ function route() {
   else if (h === 'impostazioni') vSettings(false);
   else vHome();
 }
-window.addEventListener('hashchange', route);
+let lastHash = location.hash;
+window.addEventListener('hashchange', () => { if (ED.dirty && lastHash.startsWith('#e/') && !confirm('Uscire senza salvare? La bozza resta salvata su questo dispositivo.')) { history.replaceState(null, '', lastHash); return; } ED.dirty = false; lastHash = location.hash; route(); });
+window.addEventListener('beforeunload', e => { if (ED.dirty) { e.preventDefault(); e.returnValue = ''; } });
 let qt; $('#q').addEventListener('input', e => { clearTimeout(qt); const v = e.target.value; qt = setTimeout(() => { location.hash = v.trim() ? 'q/' + encodeURIComponent(v) : ''; }, 250); });
 $('#sync').onclick = async () => { if (!cfg().token) return; try { await sync(false); route(); } catch (e) { alertBar(e.message); } };
 function alertBar(m) { const p = document.createElement('p'); p.className = 'err card'; p.textContent = m; view.prepend(p); setTimeout(() => p.remove(), 6000); }
