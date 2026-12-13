@@ -174,6 +174,36 @@ async function hydrateImages(root) {
   }
 }
 
+
+/* ---------- visualizzatore immagini: tocca per aprire, pizzica o doppio tocco per zoomare ---------- */
+function openViewer(src, alt) {
+  const lb = document.createElement('div'); lb.className = 'lb';
+  lb.innerHTML = `<img alt="${esc(alt || '')}" draggable="false"><button class="lbx" aria-label="Chiudi">✕</button>`;
+  const im = lb.querySelector('img'); im.src = src; document.body.appendChild(lb); document.body.style.overflow = 'hidden';
+  let s = 1, tx = 0, ty = 0; const pts = new Map(); let g = null, moved = false, lastTap = 0;
+  const apply = () => { im.style.transform = `translate(-50%,-50%) translate(${tx}px,${ty}px) scale(${s})`; };
+  const rel = (x, y) => ({ x: x - innerWidth / 2, y: y - innerHeight / 2 });
+  const clampT = () => { const w = im.offsetWidth * s, h = im.offsetHeight * s; const mx = Math.max(0, (w - innerWidth) / 2), my = Math.max(0, (h - innerHeight) / 2); tx = Math.min(mx, Math.max(-mx, tx)); ty = Math.min(my, Math.max(-my, ty)); };
+  const zoomAt = (ns, px, py) => { ns = Math.min(8, Math.max(1, ns)); const p = rel(px, py); tx = p.x - (p.x - tx) * ns / s; ty = p.y - (p.y - ty) * ns / s; s = ns; if (s === 1) { tx = 0; ty = 0; } clampT(); apply(); };
+  const close = () => { if (!lb.isConnected) return; lb.remove(); document.body.style.overflow = ''; removeEventListener('popstate', onPop); };
+  const onPop = () => close();
+  history.pushState({ lb: 1 }, ''); addEventListener('popstate', onPop);
+  const back = () => { if (history.state && history.state.lb) history.back(); else close(); };
+  lb.querySelector('.lbx').onclick = back;
+  lb.addEventListener('pointerdown', e => { if (e.target.closest('.lbx')) return; lb.setPointerCapture(e.pointerId); pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); moved = false;
+    const v = [...pts.values()]; g = v.length === 2 ? { d: Math.hypot(v[0].x - v[1].x, v[0].y - v[1].y), s, cx: (v[0].x + v[1].x) / 2, cy: (v[0].y + v[1].y) / 2, tx, ty } : { x: e.clientX, y: e.clientY, tx, ty }; });
+  lb.addEventListener('pointermove', e => { if (!pts.has(e.pointerId)) return; pts.set(e.pointerId, { x: e.clientX, y: e.clientY }); const v = [...pts.values()];
+    if (v.length === 2 && g.d) { const d = Math.hypot(v[0].x - v[1].x, v[0].y - v[1].y); const cx = (v[0].x + v[1].x) / 2, cy = (v[0].y + v[1].y) / 2; s = g.s; tx = g.tx + (cx - g.cx); ty = g.ty + (cy - g.cy); zoomAt(g.s * d / g.d, cx, cy); moved = true; }
+    else if (v.length === 1 && g.x != null) { const dx = e.clientX - g.x, dy = e.clientY - g.y; if (Math.abs(dx) + Math.abs(dy) > 6) moved = true; if (s > 1) { tx = g.tx + dx; ty = g.ty + dy; clampT(); apply(); } } });
+  const up = e => { const was = pts.size; pts.delete(e.pointerId); if (pts.size === 1) { const v = [...pts.values()][0]; g = { x: v.x, y: v.y, tx, ty }; return; } if (pts.size) return;
+    if (was === 1 && !moved) { const now = Date.now(); if (now - lastTap < 300) { zoomAt(s > 1 ? 1 : 2.5, e.clientX, e.clientY); lastTap = 0; } else { lastTap = now; if (s === 1 && e.target === lb) setTimeout(() => { if (lastTap === now) back(); }, 300); } } };
+  lb.addEventListener('pointerup', up); lb.addEventListener('pointercancel', up);
+  lb.addEventListener('wheel', e => { e.preventDefault(); zoomAt(s * (e.deltaY < 0 ? 1.25 : 0.8), e.clientX, e.clientY); }, { passive: false });
+  addEventListener('keydown', function k(e) { if (e.key === 'Escape') { removeEventListener('keydown', k); back(); } });
+  im.onload = apply; apply();
+}
+view.addEventListener('click', e => { const im = e.target.closest('.note img'); if (!im || !im.src || im.closest('a')) return; e.preventDefault(); openViewer(im.src, im.alt); });
+
 /* ---------- viste ---------- */
 function setTab(t) { view.classList.remove('wide'); document.body.classList.remove('editing'); const fb = document.getElementById('fab'); if (fb) fb.remove(); document.querySelectorAll('nav.tabs a').forEach(a => a.classList.toggle('on', a.dataset.t === t)); }
 function recent(path) { const r = store.get('recent', []).filter(p => p !== path); r.unshift(path); store.set('recent', r.slice(0, 12)); }

@@ -137,6 +137,10 @@ body.editing .toast{bottom:calc(20px + env(safe-area-inset-bottom))}
 .callout{margin:12px 0;padding:10px 14px;border-left:3px solid var(--green);background:var(--panel);border-radius:0 8px 8px 0}
 .callout .ctitle{font-weight:700;margin-bottom:4px}
 @media(max-width:620px){.infobox{float:none;width:auto;margin:0 0 18px}}
+.note img{cursor:zoom-in}
+.lb{position:fixed;inset:0;z-index:30;background:#000;touch-action:none;overscroll-behavior:contain}
+.lb img{position:absolute;top:50%;left:50%;max-width:100vw;max-height:100vh;transform:translate(-50%,-50%);transform-origin:center;user-select:none;-webkit-user-select:none;will-change:transform}
+.lbx{position:absolute;top:calc(env(safe-area-inset-top) + 10px);right:max(10px,env(safe-area-inset-right));width:44px;height:44px;border-radius:50%;border:0;background:#ffffff26;color:#fff;font-size:20px;cursor:pointer;z-index:1}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>
