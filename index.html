@@ -123,6 +123,20 @@ dialog.sheet h3{margin:0 0 6px}
 .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(84px + env(safe-area-inset-bottom));z-index:9;background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:10px;font-size:15px;max-width:90vw;box-shadow:0 4px 16px #0004}
 .toast.bad{background:#d23c2a;color:#fff}
 body.editing .toast{bottom:calc(20px + env(safe-area-inset-bottom))}
+.infobox{float:right;width:300px;margin:4px 0 14px 20px;border:1px solid var(--line);background:var(--panel);border-radius:12px;padding:12px 12px 6px;font-size:14px;line-height:1.4}
+.infobox h1{font-size:20px;text-align:center;margin:2px 0 8px}
+.infobox h6{font:700 12px/1.2 "Source Sans 3",system-ui,sans-serif;text-transform:uppercase;letter-spacing:.06em;color:var(--mute);text-align:center;margin:10px 0 6px;padding:5px;background:var(--bg);border-radius:6px}
+.infobox img{display:block;margin:0 auto 6px}
+.infobox .tw{margin:4px 0}
+.infobox table{width:100%;font-size:13.5px}
+.infobox th:empty,.infobox thead:has(th:empty){display:none}
+.infobox td{border:0;border-top:1px solid var(--line);padding:5px 4px}
+.infobox td:first-child{width:38%;color:var(--mute)}
+.note h2{clear:none}
+.note::after{content:"";display:block;clear:both}
+.callout{margin:12px 0;padding:10px 14px;border-left:3px solid var(--green);background:var(--panel);border-radius:0 8px 8px 0}
+.callout .ctitle{font-weight:700;margin-bottom:4px}
+@media(max-width:620px){.infobox{float:none;width:auto;margin:0 0 18px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style>
 </head>

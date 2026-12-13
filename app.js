@@ -133,9 +133,11 @@ function preprocess(body) {
   s = s.replace(/%%[\s\S]*?%%/g, '');
   s = s.replace(/!\[\[([^\]|]+?)(?:\|(\d+)(?:x\d+)?)?\]\]/g, (m, f, w) => {
     const img = S.imgs.get(norm(f.split('/').pop()));
-    if (img) return `<img data-img="${esc(img.path)}" alt="${esc(base(f))}"${w ? ` width="${w}"` : ''}>`;
+    /* sintassi markdown e non <img>: un tag HTML da solo su una riga farebbe saltare tabelle e titoli successivi */
+    if (img) return `![${base(f).replace(/[\[\]]/g, '')}](zimg/${encodeURIComponent(img.path)}${w ? '?w=' + w : ''})`;
     const t = resolve(f.split('#')[0]); return t ? `<a class="int" href="#n/${encodeURIComponent(t)}">↪ ${esc(base(t))}</a>` : '';
   });
+  s = s.replace(/\[\[([^\]\n]*?)\\\|/g, '[[$1|'); /* [[nota\|alias]] dentro le tabelle */
   s = s.replace(/\[([^\]]*)\]\(obsidian:\/\/open\?[^)]*?file=([^)&]+)[^)]*\)/g, (m, txt, f) => `[[${decodeURIComponent(f)}|${txt}]]`);
   s = s.replace(/\[\[([^\]|#]*)(#[^\]|]*)?(?:\|([^\]]+))?\]\]/g, (m, f, h, alias) => {
     const label = alias || (f ? base(f) : (h || '').slice(1)); const t = f ? resolve(f) : null;
@@ -149,7 +151,19 @@ function renderMD(body) {
   const html = marked.parse(preprocess(body), { gfm: true, breaks: true });
   const clean = DOMPurify.sanitize(html, { ADD_ATTR: ['data-img', 'target'] });
   const div = document.createElement('div'); div.innerHTML = clean;
+  /* callout di Obsidian: > [!tipo] titolo  (l'infobox diventa la tabellina laterale) */
+  div.querySelectorAll('blockquote').forEach(bq => {
+    const p = bq.firstElementChild; if (!p || p.tagName !== 'P') return;
+    const m = p.innerHTML.match(/^\s*\[!([\w-]+)\][+-]?\s*([^<]*)/); if (!m) return;
+    const type = m[1].toLowerCase(), title = m[2].trim();
+    p.innerHTML = p.innerHTML.slice(m[0].length).replace(/^\s*<br>\s*/, ''); if (!p.textContent.trim() && !p.querySelector('img')) p.remove();
+    const box = document.createElement('div');
+    if (type === 'infobox') box.className = 'infobox';
+    else { box.className = 'callout'; box.dataset.callout = type; if (title) { const h = document.createElement('div'); h.className = 'ctitle'; h.textContent = title; box.appendChild(h); } }
+    while (bq.firstChild) box.appendChild(bq.firstChild); bq.replaceWith(box);
+  });
   div.querySelectorAll('table').forEach(t => { const w = document.createElement('div'); w.className = 'tw'; t.replaceWith(w); w.appendChild(t); });
+  div.querySelectorAll('img[src^="zimg/"]').forEach(im => { const m = im.getAttribute('src').match(/^zimg\/([^?]*)(?:\?w=(\d+))?/); im.dataset.img = decodeURIComponent(m[1]); if (m[2]) im.setAttribute('width', m[2]); im.removeAttribute('src'); });
   div.querySelectorAll('a[href^="http"]').forEach(a => { a.target = '_blank'; a.rel = 'noopener'; });
   return div.innerHTML;
 }
