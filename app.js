@@ -436,6 +436,112 @@ function lineView(host, eras, all, items, ei) {
   return { focusSerie(s) { const es = all.filter(e => e.serie === s); if (!es.length) return; const u0 = Math.min(...es.map(e => U(e))), u1 = Math.max(...es.map(e => U(e, true))); const p = Math.max((u1 - u0) * .15, total() / 400); zoomTo(u0 - p, u1 + p); }, redraw() { draw(); detail(); cmp(); } };
 }
 
+/* ---------- calendario: vista a mese e a giorno, con lune, soli ed eventi ---------- */
+/* Anno di 20 mesi da 21 giorni (3 settimane da 7), 5 mesi per stagione; l'anno comincia in primavera.
+   Lune ed eclissi si leggono dalla nota "Cose utili/Calendario.md" (tabelle "Lune" ed "Eclissi");
+   finché non ci sono, l'app usa valori di prova e lo segnala. */
+const CAL_NOTE = 'Cose utili/Calendario.md';
+const SEASONS = ['Primavera', 'Estate', 'Autunno', 'Inverno'];
+const CAL_DEF = {
+  lune: [{ nome: 'Prima luna', ciclo: 28, sf: 0, col: '#d8dde6' }, { nome: 'Seconda luna', ciclo: 45, sf: 11, col: '#e6b8a2' }, { nome: 'Terza luna', ciclo: 70, sf: 30, col: '#a9c7e8' }],
+  ecl: [{ m: 7, g: 11, tipo: 'Edan' }, { m: 17, g: 11, tipo: 'Irime' }], prova: true
+};
+const CAL = { era: null, y: null, m: 1, d: 1, view: 'mese' };
+function calCfg() {
+  const n = S.notes.get(CAL_NOTE); if (!n) return CAL_DEF;
+  const lune = tableUnder(n.body, 'Lune').map(r => ({ nome: r[0], ciclo: parseFloat(String(r[1]).replace(',', '.')), sf: parseFloat(String(r[2] || 0).replace(',', '.')) || 0, col: (r[3] || '').match(/#[0-9a-f]{3,8}/i)?.[0] || '#d8dde6' })).filter(l => l.nome && l.ciclo > 0);
+  const ecl = tableUnder(n.body, 'Eclissi').map(r => { const m = MONTHS.findIndex(x => norm(x) === norm(r[1])) + 1; return { g: parseInt(r[0], 10), m, tipo: /irime/i.test(r[2]) ? 'Irime' : 'Edan', nota: r[3] || '' }; }).filter(e => e.g && e.m);
+  return { lune: lune.length ? lune : CAL_DEF.lune, ecl: ecl.length || lune.length ? ecl : CAL_DEF.ecl, prova: !lune.length };
+}
+const PHASES = ['Luna nuova', 'Falce crescente', 'Primo quarto', 'Gibbosa crescente', 'Luna piena', 'Gibbosa calante', 'Ultimo quarto', 'Falce calante'];
+function phaseOf(age, ciclo) { const p = ((age % ciclo) + ciclo) % ciclo / ciclo; return { p, fase: PHASES[Math.round(p * 8) % 8], luce: Math.round((1 - Math.cos(2 * Math.PI * p)) / 2 * 100) }; }
+function moonSVG(p, col, size) {
+  const r = 10, k = Math.cos(2 * Math.PI * p), rx = Math.abs(k) * r; let d;
+  if (p < 0.5) d = `M0,${-r}A${r},${r} 0 0 1 0,${r}A${rx},${r} 0 0 ${p < 0.25 ? 0 : 1} 0,${-r}Z`;
+  else d = `M0,${-r}A${r},${r} 0 0 0 0,${r}A${rx},${r} 0 0 ${p < 0.75 ? 0 : 1} 0,${-r}Z`;
+  const lit = p > 0.47 && p < 0.53 ? `<circle r="${r}" fill="${col}"/>` : (p < 0.03 || p > 0.97 ? '' : `<path d="${d}" fill="${col}"/>`);
+  return `<svg class="moon" width="${size}" height="${size}" viewBox="-11 -11 22 22" aria-hidden="true"><circle r="${r}" fill="#00000055" stroke="${col}" stroke-opacity=".55" stroke-width="1"/>${lit}</svg>`;
+}
+function sunSVG(tipo, size) {
+  if (tipo === 'Edan') return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="#c99210"/><circle cx="15" cy="10" r="8" fill="#18a862"/></svg>`;
+  if (tipo === 'Irime') return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="#18a862"/><circle cx="15" cy="10" r="8" fill="#c99210"/></svg>`;
+  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7" fill="none" stroke="#18a862" stroke-width="3"/><circle cx="12" cy="12" r="3" fill="#18a862"/></svg>`;
+}
+function calView(host, eras, items, all) {
+  const cfg = calCfg();
+  const cal = eras.filter(e => e.id !== 'M' && e.id !== 'VD');
+  if (!cal.length) { host.innerHTML = '<p class="small">Nessuna era con calendario.</p>'; return; }
+  const yearsOf = er => { const ys = all.filter(e => e.a.era === er.id).map(e => e.a.y || 0); return Math.max(er.len || 1, ...ys, 1); };
+  if (!CAL.era || !cal.some(e => e.id === CAL.era)) {
+    const s = store.get('cal', null);
+    if (s && cal.some(e => e.id === s.era)) Object.assign(CAL, s);
+    else { const last = [...all].reverse().find(e => cal.some(c => c.id === e.a.era)); const er = last ? last.a.era : cal[cal.length - 1].id; Object.assign(CAL, { era: er, y: last ? last.a.y : 1, m: last?.a.m || 1, d: last?.a.g || 1 }); }
+  }
+  const save = () => store.set('cal', { era: CAL.era, y: CAL.y, m: CAL.m, d: CAL.d, view: CAL.view });
+  /* giorno assoluto dall'inizio della Prima Era, per il moto delle lune */
+  const absDay = (era, y, m, g) => { let n = 0; for (const e of cal) { if (e.id === era) break; n += yearsOf(e) * 420; } return n + (y - 1) * 420 + (m - 1) * 21 + (g - 1); };
+  const moons = (y, m, g) => cfg.lune.map(l => ({ ...l, ...phaseOf(absDay(CAL.era, y, m, g) + l.sf, l.ciclo) }));
+  const suns = (m, g) => { const e = cfg.ecl.find(x => x.m === m && x.g === g); if (e) return { tipo: e.tipo, nome: `Eclissi di ${e.tipo}`, nota: e.nota }; if (m >= 16) return { tipo: 'vespro', nome: 'Verde Vespro', nota: 'Nelle sere d\'inverno Irime tramonta dopo Edan.' }; return null; };
+  const season = m => SEASONS[Math.floor((m - 1) / 5)];
+  const inEra = items.filter(e => e.a.era === CAL.era);
+  const onDay = (y, m, g) => inEra.filter(e => e.a.y === y && e.a.m === m && e.a.g === g);
+  const key = d => ((d.y ?? 0) * 20 + ((d.m || 1) - 1)) * 21 + ((d.g || 1) - 1);
+  const ongoing = (y, m, g) => { const k = ((y * 20) + (m - 1)) * 21 + (g - 1); return inEra.filter(e => e.b && e.b.era === e.a.era && key(e.a) < k && key(e.b) >= k); };
+  const evLink = e => { const t = e.nota ? resolve(e.nota) : null; const inner = `<span class="dot" style="--c:${COL[e.c]}"></span><b>${esc(e.t)}</b><small>${esc(dstr(e.a))}${e.b ? ' → ' + esc(dstr(e.b)) : ''} · ${CERT[e.cert]}${e.appr ? ', data indicativa' : ''}</small>`; return `<li>${t ? `<a href="#n/${encodeURIComponent(t)}">${inner}</a>` : `<span>${inner}</span>`}</li>`; };
+  const era = () => cal.find(e => e.id === CAL.era);
+  const clampY = () => { CAL.y = Math.max(1, Math.min(yearsOf(era()), CAL.y || 1)); };
+  const step = (dm) => { let m = CAL.m + dm, y = CAL.y; while (m < 1) { m += 20; y--; } while (m > 20) { m -= 20; y++; } if (y < 1 || y > yearsOf(era())) return; CAL.m = m; CAL.y = y; };
+  const stepDay = dd => { let g = CAL.d + dd; if (g < 1) { const om = CAL.m, oy = CAL.y; step(-1); if (om === CAL.m && oy === CAL.y) return; g = 21; } if (g > 21) { const om = CAL.m, oy = CAL.y; step(1); if (om === CAL.m && oy === CAL.y) return; g = 1; } CAL.d = g; };
+  function draw() {
+    clampY(); save();
+    const nav = `<div class="calnav"><select id="cer" aria-label="Era">${cal.map(e => `<option value="${esc(e.id)}"${e.id === CAL.era ? ' selected' : ''}>${esc(e.nome)}</option>`).join('')}</select>
+      <div class="grp"><button class="btn sm" id="cyp" aria-label="Anno precedente">−</button><label class="yr">Anno<input id="cyr" type="number" inputmode="numeric" min="1" max="${yearsOf(era())}" value="${CAL.y}"></label><button class="btn sm" id="cyn" aria-label="Anno successivo">+</button></div></div>
+      <div class="seg cv"><button data-v="mese" aria-pressed="${CAL.view === 'mese'}">Mese</button><button data-v="giorno" aria-pressed="${CAL.view === 'giorno'}">Giorno</button></div>
+      ${cfg.prova ? `<p class="small">Lune ed eclissi usano valori di prova: si definiscono nella nota <a href="#n/${encodeURIComponent(CAL_NOTE)}">Calendario</a>.</p>` : ''}`;
+    host.innerHTML = nav + (CAL.view === 'mese' ? month() : day());
+    host.querySelector('#cer').onchange = e => { CAL.era = e.target.value; CAL.y = 1; CAL.m = 1; CAL.d = 1; draw(); };
+    host.querySelector('#cyr').onchange = e => { CAL.y = parseInt(e.target.value, 10) || 1; draw(); };
+    host.querySelector('#cyp').onclick = () => { CAL.y--; draw(); };
+    host.querySelector('#cyn').onclick = () => { CAL.y++; draw(); };
+    host.querySelector('.cv').onclick = e => { const b = e.target.closest('[data-v]'); if (!b) return; CAL.view = b.dataset.v; draw(); };
+    const q = s => host.querySelector(s);
+    if (q('#cmp')) { q('#cmp').onclick = () => { step(-1); draw(); }; q('#cmn').onclick = () => { step(1); draw(); }; q('#cmo').onchange = e => { CAL.m = +e.target.value; draw(); };
+      q('#cgr').onclick = e => { const b = e.target.closest('[data-g]'); if (!b) return; CAL.d = +b.dataset.g; CAL.view = 'giorno'; draw(); window.scrollTo(0, 0); }; }
+    if (q('#cdp')) { q('#cdp').onclick = () => { stepDay(-1); draw(); }; q('#cdn').onclick = () => { stepDay(1); draw(); }; }
+  }
+  function month() {
+    const y = CAL.y, m = CAL.m;
+    let cells = '';
+    for (let g = 1; g <= 21; g++) {
+      const evs = onDay(y, m, g), mo = moons(y, m, g), su = suns(m, g); const dots = evs.slice(0, 4).map(e => `<i style="--c:${COL[e.c]}"></i>`).join('') + (evs.length > 4 ? `<em>+${evs.length - 4}</em>` : '');
+      cells += `<button class="cday${evs.length ? ' has' : ''}${g === CAL.d ? ' sel' : ''}" data-g="${g}" aria-label="${g} ${MONTHS[m - 1]}${evs.length ? ', ' + evs.length + ' eventi' : ''}"><span class="cn">${g}</span>${su && su.tipo !== 'vespro' ? `<span class="csun">${sunSVG(su.tipo, 14)}</span>` : ''}<span class="cmo">${mo.map(l => moonSVG(l.p, l.col, 11)).join('')}</span><span class="cev">${dots}</span></button>`;
+    }
+    const mon = inEra.filter(e => e.a.y === y && e.a.m === m).sort((a, b) => (a.a.g || 0) - (b.a.g || 0));
+    const withDay = mon.filter(e => e.a.g), noDay = mon.filter(e => !e.a.g), yearOnly = inEra.filter(e => e.a.y === y && !e.a.m);
+    const winter = m >= 16;
+    return `<div class="calbar"><button class="btn sm" id="cmp" aria-label="Mese precedente">‹</button><select id="cmo" aria-label="Mese">${MONTHS.map((n, i) => `<option value="${i + 1}"${i + 1 === m ? ' selected' : ''}>${i + 1}. ${n}</option>`).join('')}</select><button class="btn sm" id="cmn" aria-label="Mese successivo">›</button></div>
+      <p class="small calsub">${season(m)} · anno ${y} ${esc(CAL.era)}${winter ? ` · ${sunSVG('vespro', 13)} Verde Vespro ogni sera` : ''}</p>
+      <div class="cgrid" id="cgr">${cells}</div>
+      <div class="cleg small">${cfg.lune.map(l => `<span>${moonSVG(0.5, l.col, 12)} ${esc(l.nome)}</span>`).join('')}<span>${sunSVG('Edan', 13)} Eclissi di Edan</span><span>${sunSVG('Irime', 13)} Eclissi di Irime</span></div>
+      <h2>Eventi di ${MONTHS[m - 1]}</h2>${withDay.length ? `<ul class="list evl">${withDay.map(evLink).join('')}</ul>` : '<p class="small">Nessun evento con il giorno indicato in questo mese.</p>'}
+      ${noDay.length ? `<h3>Nel mese, senza giorno preciso</h3><ul class="list evl">${noDay.map(evLink).join('')}</ul>` : ''}
+      ${yearOnly.length ? `<h3>Nell'anno ${y}, senza mese preciso</h3><ul class="list evl">${yearOnly.map(evLink).join('')}</ul>` : ''}`;
+  }
+  function day() {
+    const y = CAL.y, m = CAL.m, g = CAL.d; const mo = moons(y, m, g), su = suns(m, g);
+    const evs = onDay(y, m, g), ong = ongoing(y, m, g);
+    const ann = items.filter(e => e.a.m === m && e.a.g === g && !(e.a.era === CAL.era && e.a.y === y));
+    const wd = ((g - 1) % 7) + 1, wk = Math.floor((g - 1) / 7) + 1;
+    return `<div class="calbar"><button class="btn sm" id="cdp" aria-label="Giorno precedente">‹</button><div class="cdt"><b>${g} ${MONTHS[m - 1]} ${y} ${esc(CAL.era)}</b><span class="small">${season(m)} · settimana ${wk}, giorno ${wd} · mese ${m} di 20</span></div><button class="btn sm" id="cdn" aria-label="Giorno successivo">›</button></div>
+      <div class="cpanel"><h3>Le lune</h3>${mo.map(l => `<div class="crow">${moonSVG(l.p, l.col, 30)}<div><b>${esc(l.nome)}</b><span class="small">${esc(l.fase)} · ${l.luce}% illuminata</span></div></div>`).join('')}</div>
+      <div class="cpanel"><h3>I soli</h3><div class="crow">${su ? sunSVG(su.tipo, 30) : `<svg width="30" height="30" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="12" r="6" fill="#c99210"/><circle cx="17" cy="11" r="4.5" fill="#18a862"/></svg>`}<div><b>${su ? esc(su.nome) : 'Edan e Irime separati'}</b><span class="small">${su ? esc(su.nota || (su.tipo === 'Edan' ? 'Irime copre Edan.' : su.tipo === 'Irime' ? 'Edan copre Irime.' : '')) : 'Nessun fenomeno particolare.'}</span></div></div></div>
+      <h2>Eventi di questo giorno</h2>${evs.length ? `<ul class="list evl">${evs.map(evLink).join('')}</ul>` : '<p class="small">Nessun evento registrato in questo giorno.</p>'}
+      ${ong.length ? `<h3>In corso</h3><ul class="list evl">${ong.map(evLink).join('')}</ul>` : ''}
+      ${ann.length ? `<details><summary>Lo stesso giorno in altri anni (${ann.length})</summary><ul class="list evl">${ann.map(evLink).join('')}</ul></details>` : ''}`;
+  }
+  draw();
+}
+
 function vCrono() {
   setTab('cronologia');
   const mode = store.get('cronoMode', 'elenco');
@@ -444,14 +550,15 @@ function vCrono() {
   const vis = e => TL.cats.has(e.c) && TL.certs.has(e.cert) && (mode === 'linea' || !TL.serie || e.serie === TL.serie);
   const items = ev.filter(vis);
   view.innerHTML = `<h1>Cronologia</h1>
-  <div class="seg"><button data-m="elenco" aria-pressed="${mode === 'elenco'}">Elenco</button><button data-m="linea" aria-pressed="${mode === 'linea'}">Linea del tempo</button></div>
+  <div class="seg s3"><button data-m="elenco" aria-pressed="${mode === 'elenco'}">Elenco</button><button data-m="linea" aria-pressed="${mode === 'linea'}">Linea del tempo</button><button data-m="calendario" aria-pressed="${mode === 'calendario'}">Calendario</button></div>
   <div class="chips" id="tc">${CATS.map(c => `<button class="chip" data-c="${c}" aria-pressed="${TL.cats.has(c)}" style="--c:${COL[c]}"><i></i>${c}</button>`).join('')}</div>
   <div class="chips" id="tf">${Object.entries(CERT).map(([k, v]) => `<button class="chip" data-f="${k}" aria-pressed="${TL.certs.has(k)}" style="--c:var(--mute)"><i></i>${v}</button>`).join('')}
   <select id="ts" aria-label="Serie"><option value="">${mode === 'linea' ? 'Evidenzia una serie' : 'Tutte le serie'}</option>${series.map(s => `<option${s === TL.serie ? ' selected' : ''}>${esc(s)}</option>`).join('')}</select></div>
-  <p class="small">${items.length} di ${ev.length} eventi.${mode === 'elenco' ? ' Tocca un evento per aprire la sua nota.' : ''}</p>
+  <p class="small">${items.length} di ${ev.length} eventi.${mode === 'elenco' ? ' Tocca un evento per aprire la sua nota.' : mode === 'calendario' ? ' Tocca un giorno per vederne i dettagli.' : ''}</p>
   <div id="cbody"></div>`;
   const cb = $('#cbody'); let lv = null;
   if (mode === 'linea') lv = lineView(cb, eras, ev, items, ei);
+  else if (mode === 'calendario') calView(cb, eras, items, ev);
   else {
     let body = '';
     for (const er of eras) { const es = items.filter(e => e.a.era === er.id); if (!es.length) continue;
