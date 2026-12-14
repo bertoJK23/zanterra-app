@@ -470,7 +470,7 @@ function moonSVG(p, col, size) {
   if (p < 0.5) d = `M0,${-r}A${r},${r} 0 0 1 0,${r}A${rx},${r} 0 0 ${p < 0.25 ? 0 : 1} 0,${-r}Z`;
   else d = `M0,${-r}A${r},${r} 0 0 0 0,${r}A${rx},${r} 0 0 ${p < 0.75 ? 0 : 1} 0,${-r}Z`;
   const lit = p > 0.47 && p < 0.53 ? `<circle r="${r}" fill="${col}"/>` : (p < 0.03 || p > 0.97 ? '' : `<path d="${d}" fill="${col}"/>`);
-  return `<svg class="moon" width="${size}" height="${size}" viewBox="-11 -11 22 22" aria-hidden="true"><circle r="${r}" fill="#00000055" stroke="${col}" stroke-opacity=".55" stroke-width="1"/>${lit}</svg>`;
+  return `<svg class="moon" width="${size}" height="${size}" viewBox="-11 -11 22 22" aria-hidden="true"><circle r="${r}" class="mdark" stroke="${col}" stroke-opacity=".7" stroke-width="1.2"/>${lit}</svg>`;
 }
 function moonEclSVG(col, tot, size) {
   return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="#18a862"/><circle cx="${tot ? 12 : 16}" cy="${tot ? 12 : 9}" r="${tot ? 9.6 : 6.5}" fill="${col}" stroke="#0006" stroke-width="1"/></svg>`;
@@ -546,7 +546,7 @@ function calView(host, eras, items, all) {
     let cells = '';
     for (let g = 1; g <= 21; g++) {
       const evs = onDay(y, m, g), mo = moons(y, m, g), su = suns(y, m, g), me = moonEcl(y, m, g); const dots = evs.slice(0, 4).map(e => `<i style="--c:${COL[e.c]}"></i>`).join('') + (evs.length > 4 ? `<em>+${evs.length - 4}</em>` : '');
-      cells += `<button class="cday${evs.length ? ' has' : ''}${g === CAL.d ? ' sel' : ''}" data-g="${g}" aria-label="${g} ${MONTHS[m - 1]}${evs.length ? ', ' + evs.length + ' eventi' : ''}"><span class="cn">${g}</span>${su.tipo ? `<span class="csun${su.tipo === 'vespro' ? ' v' : ''}">${sunSVG(su.tipo, su.tipo === 'vespro' ? 10 : 14)}</span>` : ''}${me.length ? `<span class="cmecl" title="Eclissi di luna sui soli">${me.map(x => moonEclSVG(x.col, x.irime === 'totale', 14)).join('')}</span>` : ''}<span class="cmo">${mo.map(l => moonSVG(l.p, l.col, 11)).join('')}</span><span class="cev">${dots}</span></button>`;
+      cells += `<button class="cday${evs.length ? ' has' : ''}${g === CAL.d ? ' sel' : ''}${su.tipo === 'vespro' ? ' vv' : ''}${su.tipo === 'Edan' || su.tipo === 'Irime' ? ' ecl' : ''}${me.length ? ' mecl' : ''}" data-g="${g}" aria-label="${g} ${MONTHS[m - 1]}${evs.length ? ', ' + evs.length + ' eventi' : ''}"><span class="cn">${g}</span>${su.tipo ? `<span class="csun${su.tipo === 'vespro' ? ' v' : ''}">${sunSVG(su.tipo, su.tipo === 'vespro' ? 14 : su.tipo === 'avv' ? 16 : 20)}</span>` : ''}${me.length ? `<span class="cmecl" title="Eclissi di luna sui soli">${me.map(x => moonEclSVG(x.col, x.irime === 'totale', 18)).join('')}</span>` : ''}<span class="cmo">${mo.map(l => moonSVG(l.p, l.col, 11)).join('')}</span><span class="cev">${dots}</span></button>`;
     }
     const mon = inEra.filter(e => e.a.y === y && e.a.m === m).sort((a, b) => (a.a.g || 0) - (b.a.g || 0));
     const withDay = mon.filter(e => e.a.g), noDay = mon.filter(e => !e.a.g), yearOnly = inEra.filter(e => e.a.y === y && !e.a.m);
