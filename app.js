@@ -11,7 +11,7 @@ const TABLE_NOTE = 'Cronologia di Zanterra.md';
 const IMG = /\.(png|jpe?g|gif|webp|svg)$/i;
 const CATS = ['Creazione', 'Storia', 'Religione', 'Politica', 'Tecnica', 'Ambiente', 'Scienza', 'Magia'];
 const COL = { Creazione: '#b4529a', Storia: '#d0541c', Religione: '#c08a0a', Politica: '#2f6fe0', Tecnica: '#6b7480', Ambiente: '#5f8a1e', Scienza: '#0e98a6', Magia: '#18a862' };
-const MONTHS = ['Iterio', 'Florio', 'Viridio', 'Emaranio', 'Calidio', 'Alebris', 'Ardesio', 'Dalisio', 'Edanel', 'Piria', 'Cenere', 'Katario', 'Arancio', 'Irimel', 'Austero', 'Pruno', 'Argenio', 'Silenio', 'Metario', 'Tanato'];
+const MONTHS = ['Iterio', 'Florio', 'Viridio', 'Emaranio', 'Calidio', 'Alebris', 'Ardesio', 'Dalisio', 'Edanel', 'Piria', 'Cenere', 'Kalistrio', 'Arancio', 'Metario', 'Austero', 'Pruno', 'Argenio', 'Silenio', 'Irimel', 'Tanato'];
 const CERT = { certo: 'Documentato', tradizione: 'Tradizione', leggenda: 'Leggenda' };
 
 const $ = s => document.querySelector(s);
@@ -441,7 +441,7 @@ function lineView(host, eras, all, items, ei) {
    Soli: Edan e Irime orbitano l'uno attorno all'altro in 52,5 giorni, nello stesso verso in cui Èon gira attorno a
    entrambi (420 giorni). Visti da Èon si allineano in media ogni 30 giorni, alternando chi sta davanti; l'orbita è
    appena inclinata, quindi solo gli allineamenti vicini al 5 Alebris (Edan copre Irime) e al 5 Pruno (Irime passa
-   davanti a Edan, anello d'oro) possono essere eclissi. Verde Vespro solo in Argenio, Silenio e Metario.
+   davanti a Edan, anello d'oro) possono essere eclissi. Verde Vespro solo nei mesi centrali dell'inverno (Argenio, Silenio, Irimel).
    Lune: si leggono dalla tabella "Lune" della nota "Cose utili/Calendario.md". */
 const CAL_NOTE = 'Cose utili/Calendario.md';
 const SEASONS = ['Primavera', 'Estate', 'Autunno', 'Inverno'];
@@ -450,7 +450,7 @@ const SEASONS = ['Primavera', 'Estate', 'Autunno', 'Inverno'];
    l'allineamento cade entro ±fin giorni dal nodo, altrimenti quell'anno i soli si sfiorano soltanto. */
 const SOLI = { allin: 30, rif: 110, deriva: 1000, amp: 4, per: 13, fin: 3, presente: { era: '6E', y: 620 } };
 const CAL_DEF = {
-  lune: [{ nome: 'Kalistra', ciclo: 640, sf: 210, col: '#7a6e8a' }, { nome: 'Luna rosa', ciclo: 22.4, sf: 5, col: '#eaa9bd' }, { nome: 'Luna chiara', ciclo: 25.7, sf: 13, col: '#d3e3f0' }], prova: true
+  lune: [{ nome: 'Kalistra', ciclo: 640, sf: 210, col: '#7a6e8a' }, { nome: 'Calidia', ciclo: 22.4, sf: 5, col: '#d39a92' }, { nome: 'Argena', ciclo: 25.7, sf: 13, col: '#d3e3f0' }], prova: true
 };
 const CAL = { era: null, y: null, m: 1, d: 1, view: 'mese' };
 /* Eclissi di sole causate dalle lune: possibili solo alla luna nuova e vicino ai nodi dell'orbita della luna,
@@ -460,7 +460,7 @@ const CAL = { era: null, y: null, m: 1, d: 1, view: 'mese' };
 const MOON_ECL = [{ ecl: 600, fin: 30, irime: 'totale', edan: 'parziale' }, { ecl: 380, fin: 6, irime: 'parziale', edan: 'quasi impercettibile' }, { ecl: 395, fin: 6, irime: 'parziale', edan: 'quasi impercettibile' }];
 function calCfg() {
   const n = S.notes.get(CAL_NOTE); if (!n) return CAL_DEF;
-  const lune = tableUnder(n.body, 'Lune').map(r => ({ nome: r[0].replace(/\s*\(.*\)\s*$/, ''), ciclo: parseFloat(String(r[1]).replace(',', '.')), sf: parseFloat(String(r[2] || 0).replace(',', '.')) || 0, col: (r[3] || '').match(/#[0-9a-f]{3,8}/i)?.[0] || '#d8dde6' })).filter(l => l.nome && l.ciclo > 0);
+  const lune = tableUnder(n.body, 'Lune').map(r => ({ nome: r[0].replace(/\s*\(.*\)\s*$/, ''), ciclo: parseFloat(String(r[1]).replace(',', '.')), sf: parseFloat(String(r[2] || 0).replace(',', '.')) || 0, col: (r[3] || '').match(/#[0-9a-f]{3,8}/i)?.[0] || '#d8dde6', marea: parseFloat(String(r[4] || '').replace(',', '.')) || null })).filter(l => l.nome && l.ciclo > 0);
   return lune.length ? { lune, prova: false } : CAL_DEF;
 }
 const PHASES = ['Luna nuova', 'Falce crescente', 'Primo quarto', 'Gibbosa crescente', 'Luna piena', 'Gibbosa calante', 'Ultimo quarto', 'Falce calante'];
@@ -472,8 +472,24 @@ function moonSVG(p, col, size) {
   const lit = p > 0.47 && p < 0.53 ? `<circle r="${r}" fill="${col}"/>` : (p < 0.03 || p > 0.97 ? '' : `<path d="${d}" fill="${col}"/>`);
   return `<svg class="moon" width="${size}" height="${size}" viewBox="-11 -11 22 22" aria-hidden="true"><circle r="${r}" class="mdark" stroke="${col}" stroke-opacity=".7" stroke-width="1.2"/>${lit}</svg>`;
 }
-function moonEclSVG(col, tot, size) {
-  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="#18a862"/><circle cx="${tot ? 12 : 16}" cy="${tot ? 12 : 9}" r="${tot ? 9.6 : 6.5}" fill="${col}" stroke="#0006" stroke-width="1"/></svg>`;
+/* sfondo: 'irime' (disco verde), 'edan' (Irime nascosta: disco d'oro), 'anello' (anello d'oro con Irime al centro) */
+function moonEclSVG(col, tot, size, sfondo = 'irime') {
+  const bg = sfondo === 'edan' ? '<circle cx="12" cy="12" r="10" fill="#c99210"/>' : sfondo === 'anello' ? '<circle cx="12" cy="12" r="10" fill="#c99210"/><circle cx="12" cy="12" r="6.3" fill="#18a862"/>' : '<circle cx="12" cy="12" r="9" fill="#18a862"/>';
+  const mo = sfondo === 'edan' ? `<circle cx="${tot ? 15 : 19}" cy="${tot ? 9 : 6}" r="${tot ? 7.5 : 3.5}" fill="${col}" stroke="#0006" stroke-width="1"/>`
+    : sfondo === 'anello' ? (tot ? `<circle cx="12" cy="12" r="6.6" fill="#15121a"/>` : `<circle cx="14.5" cy="10" r="3.6" fill="${col}" stroke="#0006" stroke-width="1"/>`)
+    : `<circle cx="${tot ? 12 : 16}" cy="${tot ? 12 : 9}" r="${tot ? 9.6 : 6.5}" fill="${col}" stroke="#0006" stroke-width="1"/>`;
+  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true">${bg}${mo}</svg>`;
+}
+function lunarEclSVG(tipo, size) {
+  const sv = b => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true">${b}</svg>`;
+  if (tipo === 'tot') return sv('<circle cx="12" cy="12" r="9.5" fill="#5a2a22"/><path d="M12 2.5a9.5 9.5 0 0 0 0 19" fill="none" stroke="#18a862" stroke-width="2"/><path d="M12 2.5a9.5 9.5 0 0 1 0 19" fill="none" stroke="#c99210" stroke-width="2"/>');
+  if (tipo === 'separata') return sv('<circle cx="12" cy="12" r="9.5" fill="#c99210"/><path d="M12 2.5a9.5 9.5 0 0 0 0 19z" fill="#18a862"/>');
+  return sv('<circle cx="12" cy="12" r="9.5" fill="#c99210"/><path d="M12 2.5a9.5 9.5 0 0 0 0 19z" fill="#18a862"/><rect x="9" y="2.5" width="6" height="19" fill="#2a2430"/>');
+}
+function tideSVG(tipo, size) {
+  const c = tipo === 'grande' ? '#d23c2a' : tipo === 'pericolosa' ? '#2f6fe0' : tipo === 'viva' ? '#3a9bd8' : '#8fb3cc';
+  const w = tipo === 'grande' ? 'M2 14c3-5 5-5 7 0s5 5 7 0 5-5 6 0M2 20c3-4 5-4 7 0s5 4 7 0 5-4 6 0M2 8c3-5 5-5 7 0s5 5 7 0 5-5 6 0' : tipo === 'pericolosa' || tipo === 'viva' ? 'M2 11c3-5 5-5 7 0s5 5 7 0 5-5 6 0M2 18c3-4 5-4 7 0s5 4 7 0 5-4 6 0' : 'M2 14c3-2 5-2 7 0s5 2 7 0 5-2 6 0';
+  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true"><path d="${w}" fill="none" stroke="${c}" stroke-width="2.4" stroke-linecap="round"/></svg>`;
 }
 function sunSVG(tipo, size) {
   const sv = b => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" aria-hidden="true">${b}</svg>`;
@@ -499,7 +515,8 @@ function calView(host, eras, items, all) {
   const moons = (y, m, g) => cfg.lune.map(l => ({ ...l, ...phaseOf(absDay(CAL.era, y, m, g) + l.sf, l.ciclo) }));
   const absYear = (era, y) => { let n = 0; for (const e of cal) { if (e.id === era) break; n += yearsOf(e); } return n + y; };
   const solOff = y => { const ay = absYear(CAL.era, y), ap = absYear(SOLI.presente.era, SOLI.presente.y); return { shift: Math.round((ap - ay) / SOLI.deriva), off: Math.round(SOLI.amp * Math.sin(2 * Math.PI * (ay - ap) / SOLI.per)) }; };
-  const suns = (y, m, g) => {
+  const suns = (y, m, g) => { const r = suns0(y, m, g); const k = (m - 1) * 21 + g - (SOLI.rif + solOff(y).shift + solOff(y).off); const tt = ((k % 60) + 60) % 60; r.dist = Math.min(tt % 30, 30 - tt % 30); return r; };
+  const suns0 = (y, m, g) => {
     const doy = (m - 1) * 21 + g, { shift, off } = solOff(y), ecl = Math.abs(off) <= SOLI.fin;
     const k = doy - (SOLI.rif + shift + off), t = ((k % 60) + 60) % 60, vv = m >= 17 && m <= 19;
     const nodo = x => (((x % 420) + 420) % 420) === 0;
@@ -513,8 +530,42 @@ function calView(host, eras, items, all) {
     const d = absDay(CAL.era, y, m, g), a = (((d + l.sf) % l.ciclo) + l.ciclo) % l.ciclo, pe = MOON_ECL[Math.min(i, MOON_ECL.length - 1)];
     if (!(a < 0.5 || a > l.ciclo - 0.5)) return null; const half = pe.ecl / 2, n = ((d + i * 97) % half + half) % half;
     if (Math.min(n, half - n) > pe.fin) return null;
-    return { luna: l.nome, col: l.col, irime: pe.irime, edan: pe.edan, testo: `${l.nome} passa davanti ai soli: eclissi ${pe.irime} di Irime, ${pe.edan} di Edan.` };
+    const su = suns(y, m, g), tot = pe.irime === 'totale';
+    /* il giorno dell'eclissi di Irime, Irime è già nascosta dietro Edan: la luna può intaccare solo Edan */
+    if (su.tipo === 'Irime') return { luna: l.nome, col: l.col, tot, sfondo: 'edan', titolo: `${l.nome} intacca Edan`, testo: `Irime è nascosta dietro Edan; ${l.nome} passa sul disco d'oro e ne copre ${tot ? 'una parte' : 'appena un margine, in modo quasi impercettibile'}.` };
+    /* il giorno dell'eclissi di Edan, Irime sta davanti a Edan: la luna copre Irime al centro dell'anello */
+    if (su.tipo === 'Edan') return { luna: l.nome, col: l.col, tot, sfondo: 'anello', titolo: tot ? `${l.nome} nasconde Irime dentro l'anello` : `${l.nome} copre in parte Irime dentro l'anello`, testo: tot ? `Irime passa davanti a Edan e ${l.nome} davanti a Irime: resta solo un anello d'oro attorno a un disco nero.` : `Irime passa davanti a Edan e ${l.nome} ne copre una parte: l'anello d'oro ha una macchia scura al centro.` };
+    return { luna: l.nome, col: l.col, tot, sfondo: 'irime', titolo: tot ? `${l.nome} copre Irime` : `${l.nome} copre in parte Irime`, testo: `${l.nome} passa davanti ai soli: eclissi ${pe.irime} di Irime, ${pe.edan} di Edan.` };
   }).filter(Boolean);
+  /* eclissi delle lune: alla luna piena, vicino ai nodi. Èon proietta due ombre, una per sole, sfasate quanto
+     sono lontani i soli in cielo: nell'ombra di Edan la luna resta illuminata solo da Irime (verde), in quella
+     di Irime solo da Edan (dorata), e dove le ombre si sovrappongono si oscura. */
+  const lunarEcl = (y, m, g) => cfg.lune.map((l, i) => {
+    const d = absDay(CAL.era, y, m, g), a = (((d + l.sf) % l.ciclo) + l.ciclo) % l.ciclo, pe = MOON_ECL[Math.min(i, MOON_ECL.length - 1)];
+    if (Math.abs(a - l.ciclo / 2) > 0.5) return null; const half = pe.ecl / 2, n = ((d + i * 97) % half + half) % half;
+    if (Math.min(n, half - n) > pe.fin) return null;
+    const dist = suns(y, m, g).dist, scura = i === 0 ? ' Kalistra, già scura di suo, quasi scompare dal cielo.' : '';
+    if (dist <= 4) return { luna: l.nome, col: l.col, tipo: 'tot', titolo: `Eclissi totale di ${l.nome}`, testo: `I soli sono vicini in cielo e le due ombre di Èon quasi si sovrappongono: ${l.nome} si oscura del tutto, scura e rossastra, con un orlo verde da un lato e dorato dall'altro.${scura}` };
+    if (dist <= 10) return { luna: l.nome, col: l.col, tipo: 'doppia', titolo: `Eclissi doppia di ${l.nome}`, testo: `${l.nome} attraversa le due ombre di Èon: dove la copre solo l'ombra di Edan si tinge di verde, dove la copre solo quella di Irime si fa dorata, e al centro, dove le ombre si sovrappongono, si oscura.${scura}` };
+    return { luna: l.nome, col: l.col, tipo: 'separata', titolo: `Eclissi doppia di ${l.nome}`, testo: `I soli sono lontani e le due ombre di Èon non si toccano: ${l.nome} passa prima in un'ombra e poi nell'altra, tingendosi a tratti di verde e a tratti d'oro, senza mai oscurarsi del tutto.${scura}` };
+  }).filter(Boolean);
+  /* maree: forza di ogni corpo ∝ densità × (dimensione apparente)^3; le lune tirano nella loro direzione, con
+     simmetria doppia (luna nuova e piena valgono uguale). I soli insieme 0,5, una luna piccola 1, Kalistra 3. */
+  const MAREA_SOLI = 0.5, MAREA_DEF = [3, 1, 1];
+  const tideF = cfg.lune.map((l, i) => l.marea ?? MAREA_DEF[Math.min(i, 2)]);
+  const tideMax = MAREA_SOLI + tideF.reduce((a, b) => a + b, 0);
+  const tide = (y, m, g) => {
+    const d = absDay(CAL.era, y, m, g); let re = MAREA_SOLI, im = 0;
+    cfg.lune.forEach((l, i) => { const p = (((d + l.sf) % l.ciclo) + l.ciclo) % l.ciclo / l.ciclo; re += tideF[i] * Math.cos(4 * Math.PI * p); im += tideF[i] * Math.sin(4 * Math.PI * p); });
+    const f = Math.hypot(re, im) / tideMax;
+    const k0 = cfg.lune[0], a0 = (((d + k0.sf) % k0.ciclo) + k0.ciclo) % k0.ciclo, dk = Math.min(a0, Math.abs(a0 - k0.ciclo / 2), k0.ciclo - a0);
+    const stagione = cfg.lune.length && tideF[0] >= 2 && dk <= 23;
+    const liv = f >= 0.99 ? { tipo: 'grande', nome: 'Grande Marea', nota: 'Lune e soli sono tutti allineati: la marea più alta possibile, che allaga le coste basse. Nessuna nave esce in mare.' }
+      : f >= 0.95 ? { tipo: 'pericolosa', nome: 'Marea pericolosa', nota: 'Maree violente: i porti non fanno partire le navi.' }
+      : f >= 0.7 ? { tipo: 'viva', nome: 'Marea viva', nota: 'Maree più ampie del solito.' }
+      : f >= 0.4 ? { tipo: null, nome: 'Maree normali', nota: '' } : { tipo: null, nome: 'Maree deboli', nota: 'Le lune tirano in direzioni diverse e si compensano.' };
+    return { ...liv, f: Math.round(f * 100), stagione: stagione ? `Stagione delle grandi maree: ${cfg.lune[0].nome} è ${a0 < k0.ciclo / 4 || a0 > k0.ciclo * 3 / 4 ? 'nuova' : 'piena'}.` : '' };
+  };
   const inEra = items.filter(e => e.a.era === CAL.era);
   const onDay = (y, m, g) => inEra.filter(e => e.a.y === y && e.a.m === m && e.a.g === g);
   const key = d => ((d.y ?? 0) * 20 + ((d.m || 1) - 1)) * 21 + ((d.g || 1) - 1);
@@ -545,15 +596,15 @@ function calView(host, eras, items, all) {
     const y = CAL.y, m = CAL.m;
     let cells = '';
     for (let g = 1; g <= 21; g++) {
-      const evs = onDay(y, m, g), mo = moons(y, m, g), su = suns(y, m, g), me = moonEcl(y, m, g); const dots = evs.slice(0, 4).map(e => `<i style="--c:${COL[e.c]}"></i>`).join('') + (evs.length > 4 ? `<em>+${evs.length - 4}</em>` : '');
-      cells += `<button class="cday${evs.length ? ' has' : ''}${g === CAL.d ? ' sel' : ''}${su.tipo === 'vespro' ? ' vv' : ''}${su.tipo === 'Edan' || su.tipo === 'Irime' ? ' ecl' : ''}${me.length ? ' mecl' : ''}" data-g="${g}" aria-label="${g} ${MONTHS[m - 1]}${evs.length ? ', ' + evs.length + ' eventi' : ''}"><span class="cn">${g}</span>${su.tipo ? `<span class="csun${su.tipo === 'vespro' ? ' v' : ''}">${sunSVG(su.tipo, su.tipo === 'vespro' ? 14 : su.tipo === 'avv' ? 16 : 20)}</span>` : ''}${me.length ? `<span class="cmecl" title="Eclissi di luna sui soli">${me.map(x => moonEclSVG(x.col, x.irime === 'totale', 18)).join('')}</span>` : ''}<span class="cmo">${mo.map(l => moonSVG(l.p, l.col, 11)).join('')}</span><span class="cev">${dots}</span></button>`;
+      const evs = onDay(y, m, g), mo = moons(y, m, g), su = suns(y, m, g), me = moonEcl(y, m, g), le = lunarEcl(y, m, g), td = tide(y, m, g); const dots = evs.slice(0, 4).map(e => `<i style="--c:${COL[e.c]}"></i>`).join('') + (evs.length > 4 ? `<em>+${evs.length - 4}</em>` : '');
+      cells += `<button class="cday${evs.length ? ' has' : ''}${g === CAL.d ? ' sel' : ''}${su.tipo === 'vespro' ? ' vv' : ''}${su.tipo === 'Edan' || su.tipo === 'Irime' ? ' ecl' : ''}${me.length || le.length ? ' mecl' : ''}" data-g="${g}" aria-label="${g} ${MONTHS[m - 1]}${evs.length ? ', ' + evs.length + ' eventi' : ''}"><span class="cn">${g}</span>${td.tipo === 'grande' || td.tipo === 'pericolosa' ? `<span class="ctide${td.tipo === 'grande' ? ' big' : ''}" title="${esc(td.nome)}">${tideSVG(td.tipo, td.tipo === 'grande' ? 18 : 14)}</span>` : ''}${su.tipo ? `<span class="csun${su.tipo === 'vespro' ? ' v' : ''}">${sunSVG(su.tipo, su.tipo === 'vespro' ? 14 : su.tipo === 'avv' ? 16 : 20)}</span>` : ''}${me.length || le.length ? `<span class="cmecl">${me.map(x => moonEclSVG(x.col, x.tot, 18, x.sfondo)).join('')}${le.map(x => lunarEclSVG(x.tipo, 18)).join('')}</span>` : ''}<span class="cmo">${mo.map(l => moonSVG(l.p, l.col, 11)).join('')}</span><span class="cev">${dots}</span></button>`;
     }
     const mon = inEra.filter(e => e.a.y === y && e.a.m === m).sort((a, b) => (a.a.g || 0) - (b.a.g || 0));
     const withDay = mon.filter(e => e.a.g), noDay = mon.filter(e => !e.a.g), yearOnly = inEra.filter(e => e.a.y === y && !e.a.m);
         return `<div class="calbar"><button class="btn sm" id="cmp" aria-label="Mese precedente">‹</button><select id="cmo" aria-label="Mese">${MONTHS.map((n, i) => `<option value="${i + 1}"${i + 1 === m ? ' selected' : ''}>${i + 1}. ${n}</option>`).join('')}</select><button class="btn sm" id="cmn" aria-label="Mese successivo">›</button></div>
       <p class="small calsub">${season(m)} · anno ${y} ${esc(CAL.era)}</p>
       <div class="cgrid" id="cgr">${cells}</div>
-      <div class="cleg small">${cfg.lune.map(l => `<span>${moonSVG(0.5, l.col, 12)} ${esc(l.nome)}</span>`).join('')}<span>${sunSVG('Edan', 13)} Eclissi di Edan</span><span>${sunSVG('Irime', 13)} Eclissi di Irime</span><span>${sunSVG('avv', 13)} I soli si sfiorano</span><span>${sunSVG('vespro', 11)} Verde Vespro</span><span>${moonEclSVG('#7a6e8a', true, 13)} Eclissi causata da una luna</span></div>
+      <div class="cleg small">${cfg.lune.map(l => `<span>${moonSVG(0.5, l.col, 12)} ${esc(l.nome)}</span>`).join('')}<span>${sunSVG('Edan', 13)} Eclissi di Edan</span><span>${sunSVG('Irime', 13)} Eclissi di Irime</span><span>${sunSVG('avv', 13)} I soli si sfiorano</span><span>${sunSVG('vespro', 11)} Verde Vespro</span><span>${moonEclSVG('#7a6e8a', true, 13)} Una luna copre i soli</span><span>${lunarEclSVG('doppia', 13)} Eclissi di una luna</span><span>${tideSVG('pericolosa', 13)} Marea pericolosa</span><span>${tideSVG('grande', 13)} Grande Marea</span></div>
       <h2>Eventi di ${MONTHS[m - 1]}</h2>${withDay.length ? `<ul class="list evl">${withDay.map(evLink).join('')}</ul>` : '<p class="small">Nessun evento con il giorno indicato in questo mese.</p>'}
       ${noDay.length ? `<h3>Nel mese, senza giorno preciso</h3><ul class="list evl">${noDay.map(evLink).join('')}</ul>` : ''}
       ${yearOnly.length ? `<h3>Nell'anno ${y}, senza mese preciso</h3><ul class="list evl">${yearOnly.map(evLink).join('')}</ul>` : ''}`;
@@ -564,8 +615,8 @@ function calView(host, eras, items, all) {
     const ann = items.filter(e => e.a.m === m && e.a.g === g && !(e.a.era === CAL.era && e.a.y === y));
     const wd = ((g - 1) % 7) + 1, wk = Math.floor((g - 1) / 7) + 1;
     return `<div class="calbar"><button class="btn sm" id="cdp" aria-label="Giorno precedente">‹</button><div class="cdt"><b>${g} ${MONTHS[m - 1]} ${y} ${esc(CAL.era)}</b><span class="small">${season(m)} · settimana ${wk}, giorno ${wd} · mese ${m} di 20</span></div><button class="btn sm" id="cdn" aria-label="Giorno successivo">›</button></div>
-      <div class="cpanel"><h3>Le lune</h3>${mo.map(l => `<div class="crow">${moonSVG(l.p, l.col, 30)}<div><b>${esc(l.nome)}</b><span class="small">${esc(l.fase)} · ${l.luce}% illuminata</span></div></div>`).join('')}</div>
-      <div class="cpanel"><h3>I soli</h3><div class="crow">${sunSVG(su.tipo, 30)}<div><b>${esc(su.nome)}</b><span class="small">${esc(su.nota)}</span></div></div>${moonEcl(y, m, g).map(x => `<div class="crow">${moonEclSVG(x.col, x.irime === 'totale', 30)}<div><b>Eclissi: ${esc(x.luna)} copre ${x.irime === 'totale' ? 'Irime' : 'in parte Irime'}</b><span class="small">${esc(x.testo)}</span></div></div>`).join('')}</div>
+      <div class="cpanel"><h3>Le lune</h3>${mo.map(l => `<div class="crow">${moonSVG(l.p, l.col, 30)}<div><b>${esc(l.nome)}</b><span class="small">${esc(l.fase)} · ${l.luce}% illuminata</span></div></div>`).join('')}${lunarEcl(y, m, g).map(x => `<div class="crow">${lunarEclSVG(x.tipo, 30)}<div><b>${esc(x.titolo)}</b><span class="small">${esc(x.testo)}</span></div></div>`).join('')}</div>
+      <div class="cpanel"><h3>Il mare</h3>${(td => `<div class="crow">${tideSVG(td.tipo || 'calma', 30)}<div><b>${esc(td.nome)}</b><span class="small">${td.f}% della marea massima.${td.nota ? ' ' + esc(td.nota) : ''}${td.stagione ? ' ' + esc(td.stagione) : ''}</span></div></div>`)(tide(y, m, g))}</div><div class="cpanel"><h3>I soli</h3><div class="crow">${sunSVG(su.tipo, 30)}<div><b>${esc(su.nome)}</b><span class="small">${esc(su.nota)}</span></div></div>${moonEcl(y, m, g).map(x => `<div class="crow">${moonEclSVG(x.col, x.tot, 30, x.sfondo)}<div><b>Eclissi: ${esc(x.titolo)}</b><span class="small">${esc(x.testo)}</span></div></div>`).join('')}</div>
       <h2>Eventi di questo giorno</h2>${evs.length ? `<ul class="list evl">${evs.map(evLink).join('')}</ul>` : '<p class="small">Nessun evento registrato in questo giorno.</p>'}
       ${ong.length ? `<h3>In corso</h3><ul class="list evl">${ong.map(evLink).join('')}</ul>` : ''}
       ${ann.length ? `<details><summary>Lo stesso giorno in altri anni (${ann.length})</summary><ul class="list evl">${ann.map(evLink).join('')}</ul></details>` : ''}`;
