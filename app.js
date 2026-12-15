@@ -461,7 +461,22 @@ const MOON_ECL = [{ ecl: 600, fin: 30, irime: 'totale', edan: 'parziale' }, { ec
 function calCfg() {
   const n = S.notes.get(CAL_NOTE); if (!n) return CAL_DEF;
   const lune = tableUnder(n.body, 'Lune').map(r => ({ nome: r[0].replace(/\s*\(.*\)\s*$/, ''), ciclo: parseFloat(String(r[1]).replace(',', '.')), sf: parseFloat(String(r[2] || 0).replace(',', '.')) || 0, col: (r[3] || '').match(/#[0-9a-f]{3,8}/i)?.[0] || '#d8dde6', marea: parseFloat(String(r[4] || '').replace(',', '.')) || null })).filter(l => l.nome && l.ciclo > 0);
-  return lune.length ? { lune, prova: false } : CAL_DEF;
+  const feste = calFeste(n.body);
+  return lune.length ? { lune, prova: false, feste } : { ...CAL_DEF, feste };
+}
+/* Tabella "Feste" della nota Calendario: Festa | Data | Culto | Descrizione.
+   Data: "10 Iterio", "1-10 Iterio", solo il mese (data variabile) oppure "eclissi dei soli". */
+function calFeste(body) {
+  const clean = t => String(t || '').replace(/\[\[([^\]|]+)(?:\\?\|([^\]]+))?\]\]/g, (_, a, b) => b || a).trim();
+  return tableUnder(body, 'Feste').map(r => {
+    const nome = clean(r[0]), data = clean(r[1]), f = { nome, data, culto: clean(r[2]), desc: clean(r[3]), tipo: null };
+    if (!nome) return null;
+    if (/eclissi/i.test(data)) { f.tipo = 'eclissi'; return f; }
+    const mi = MONTHS.findIndex(mn => new RegExp('(^|[^\\p{L}])' + mn + '($|[^\\p{L}])', 'iu').test(data)); if (mi < 0) return null;
+    f.m = mi + 1; const rg = data.match(/(\d+)\s*[-–]\s*(\d+)/), one = data.match(/(\d+)/);
+    if (rg) Object.assign(f, { tipo: 'giorni', g1: +rg[1], g2: +rg[2] }); else if (one) Object.assign(f, { tipo: 'giorni', g1: +one[1], g2: +one[1] }); else f.tipo = 'mese';
+    return f;
+  }).filter(Boolean);
 }
 const PHASES = ['Luna nuova', 'Falce crescente', 'Primo quarto', 'Gibbosa crescente', 'Luna piena', 'Gibbosa calante', 'Ultimo quarto', 'Falce calante'];
 function phaseOf(age, ciclo) { const p = ((age % ciclo) + ciclo) % ciclo / ciclo; return { p, fase: PHASES[Math.round(p * 8) % 8], luce: Math.round((1 - Math.cos(2 * Math.PI * p)) / 2 * 100) }; }
@@ -592,26 +607,37 @@ function calView(host, eras, items, all) {
       q('#cgr').onclick = e => { const b = e.target.closest('[data-g]'); if (!b) return; CAL.d = +b.dataset.g; CAL.view = 'giorno'; draw(); window.scrollTo(0, 0); }; }
     if (q('#cdp')) { q('#cdp').onclick = () => { stepDay(-1); draw(); }; q('#cdn').onclick = () => { stepDay(1); draw(); }; }
   }
+  const feste = cfg.feste || [];
+  const festeDay = (y, m, g) => { const su = suns(y, m, g), ecl = su.tipo === 'Edan' || su.tipo === 'Irime'; return feste.filter(f => (f.tipo === 'giorni' && f.m === m && g >= f.g1 && g <= f.g2) || (f.tipo === 'eclissi' && ecl)).map(f => f.tipo === 'eclissi' ? { ...f, ecl: su.tipo } : f); };
+  /* le feste sono eventi ricorrenti: compaiono negli elenchi come gli altri eventi, senza icone proprie */
+  const festLi = (f, quando) => { const t = f.culto ? resolve(f.culto) : null; const inner = `<span class="dot" style="--c:var(--mute)"></span><b>${esc(f.nome)}</b><small>Ricorrente · ${esc(quando)}${f.culto ? ' · ' + esc(f.culto) : ''}${f.desc ? ' · ' + esc(f.desc) : ''}</small>`; return `<li>${t ? `<a href="#n/${encodeURIComponent(t)}">${inner}</a>` : `<span>${inner}</span>`}</li>`; };
+  const festWhen = (f, m, g) => f.tipo === 'eclissi' ? `${g} ${MONTHS[m - 1]}, eclissi di ${f.ecl}` : f.tipo === 'mese' ? `data variabile, ${f.data}` : f.g1 === f.g2 ? `${f.g1} ${MONTHS[m - 1]}` : `dal ${f.g1} al ${f.g2} ${MONTHS[m - 1]}`;
   function month() {
     const y = CAL.y, m = CAL.m;
     let cells = '';
     for (let g = 1; g <= 21; g++) {
-      const evs = onDay(y, m, g), mo = moons(y, m, g), su = suns(y, m, g), me = moonEcl(y, m, g), le = lunarEcl(y, m, g), td = tide(y, m, g); const dots = evs.slice(0, 4).map(e => `<i style="--c:${COL[e.c]}"></i>`).join('') + (evs.length > 4 ? `<em>+${evs.length - 4}</em>` : '');
-      cells += `<button class="cday${evs.length ? ' has' : ''}${g === CAL.d ? ' sel' : ''}${su.tipo === 'vespro' ? ' vv' : ''}${su.tipo === 'Edan' || su.tipo === 'Irime' ? ' ecl' : ''}${me.length || le.length ? ' mecl' : ''}" data-g="${g}" aria-label="${g} ${MONTHS[m - 1]}${evs.length ? ', ' + evs.length + ' eventi' : ''}"><span class="cn">${g}</span>${td.tipo === 'grande' || td.tipo === 'pericolosa' ? `<span class="ctide${td.tipo === 'grande' ? ' big' : ''}" title="${esc(td.nome)}">${tideSVG(td.tipo, td.tipo === 'grande' ? 18 : 14)}</span>` : ''}${su.tipo ? `<span class="csun${su.tipo === 'vespro' ? ' v' : ''}">${sunSVG(su.tipo, su.tipo === 'vespro' ? 14 : su.tipo === 'avv' ? 16 : 20)}</span>` : ''}${me.length || le.length ? `<span class="cmecl">${me.map(x => moonEclSVG(x.col, x.tot, 18, x.sfondo)).join('')}${le.map(x => lunarEclSVG(x.tipo, 18)).join('')}</span>` : ''}<span class="cmo">${mo.map(l => moonSVG(l.p, l.col, 11)).join('')}</span><span class="cev">${dots}</span></button>`;
+      const evs = onDay(y, m, g), mo = moons(y, m, g), su = suns(y, m, g), me = moonEcl(y, m, g), le = lunarEcl(y, m, g), td = tide(y, m, g), nf = festeDay(y, m, g).length, ne = evs.length + nf;
+      const dots = evs.slice(0, 4).map(e => `<i style="--c:${COL[e.c]}"></i>`).join('') + (nf && evs.length < 4 ? '<i style="--c:var(--mute)"></i>' : '') + (ne > 4 ? `<em>+${ne - 4}</em>` : '');
+      const ico = (su.tipo ? sunSVG(su.tipo, su.tipo === 'vespro' ? 12 : 16) : '') + me.map(x => moonEclSVG(x.col, x.tot, 16, x.sfondo)).join('') + le.map(x => lunarEclSVG(x.tipo, 16)).join('') + (td.tipo === 'grande' || td.tipo === 'pericolosa' ? tideSVG(td.tipo, 16) : '');
+      cells += `<button class="cday${evs.length ? ' has' : ''}${g === CAL.d ? ' sel' : ''}${su.tipo === 'vespro' ? ' vv' : ''}${su.tipo === 'Edan' || su.tipo === 'Irime' ? ' ecl' : ''}" data-g="${g}" aria-label="${g} ${MONTHS[m - 1]}${ne ? ', ' + ne + ' eventi' : ''}"><span class="ctop"><span class="cn">${g}</span>${ico ? `<span class="cico">${ico}</span>` : ''}</span><span class="cmo">${mo.map(l => moonSVG(l.p, l.col, 11)).join('')}</span><span class="cev">${dots}</span></button>`;
     }
     const mon = inEra.filter(e => e.a.y === y && e.a.m === m).sort((a, b) => (a.a.g || 0) - (b.a.g || 0));
     const withDay = mon.filter(e => e.a.g), noDay = mon.filter(e => !e.a.g), yearOnly = inEra.filter(e => e.a.y === y && !e.a.m);
+    const fDay = [], seen = new Set(); for (let g = 1; g <= 21; g++) for (const f of festeDay(y, m, g)) if (!seen.has(f.nome)) { seen.add(f.nome); fDay.push({ g, li: festLi(f, festWhen(f, m, g)) }); }
+    const fMese = feste.filter(f => f.tipo === 'mese' && f.m === m).map(f => festLi(f, festWhen(f, m)));
+
         return `<div class="calbar"><button class="btn sm" id="cmp" aria-label="Mese precedente">‹</button><select id="cmo" aria-label="Mese">${MONTHS.map((n, i) => `<option value="${i + 1}"${i + 1 === m ? ' selected' : ''}>${i + 1}. ${n}</option>`).join('')}</select><button class="btn sm" id="cmn" aria-label="Mese successivo">›</button></div>
       <p class="small calsub">${season(m)} · anno ${y} ${esc(CAL.era)}</p>
       <div class="cgrid" id="cgr">${cells}</div>
       <div class="cleg small">${cfg.lune.map(l => `<span>${moonSVG(0.5, l.col, 12)} ${esc(l.nome)}</span>`).join('')}<span>${sunSVG('Edan', 13)} Eclissi di Edan</span><span>${sunSVG('Irime', 13)} Eclissi di Irime</span><span>${sunSVG('avv', 13)} I soli si sfiorano</span><span>${sunSVG('vespro', 11)} Verde Vespro</span><span>${moonEclSVG('#7a6e8a', true, 13)} Una luna copre i soli</span><span>${lunarEclSVG('doppia', 13)} Eclissi di una luna</span><span>${tideSVG('pericolosa', 13)} Marea pericolosa</span><span>${tideSVG('grande', 13)} Grande Marea</span></div>
       <h2>Eventi di ${MONTHS[m - 1]}</h2>${withDay.length ? `<ul class="list evl">${withDay.map(evLink).join('')}</ul>` : '<p class="small">Nessun evento con il giorno indicato in questo mese.</p>'}
       ${noDay.length ? `<h3>Nel mese, senza giorno preciso</h3><ul class="list evl">${noDay.map(evLink).join('')}</ul>` : ''}
-      ${yearOnly.length ? `<h3>Nell'anno ${y}, senza mese preciso</h3><ul class="list evl">${yearOnly.map(evLink).join('')}</ul>` : ''}`;
+      ${yearOnly.length ? `<h3>Nell'anno ${y}, senza mese preciso</h3><ul class="list evl">${yearOnly.map(evLink).join('')}</ul>` : ''}
+      ${fDay.length || fMese.length ? `<h2>Feste di ${MONTHS[m - 1]}</h2><ul class="list evl">${fDay.map(x => x.li).join('')}${fMese.join('')}</ul>` : ''}`;
   }
   function day() {
     const y = CAL.y, m = CAL.m, g = CAL.d; const mo = moons(y, m, g), su = suns(y, m, g);
-    const evs = onDay(y, m, g), ong = ongoing(y, m, g);
+    const evs = onDay(y, m, g), ong = ongoing(y, m, g), fe = festeDay(y, m, g).map(f => festLi(f, festWhen(f, m, g)));
     const ann = items.filter(e => e.a.m === m && e.a.g === g && !(e.a.era === CAL.era && e.a.y === y));
     const wd = ((g - 1) % 7) + 1, wk = Math.floor((g - 1) / 7) + 1;
     return `<div class="calbar"><button class="btn sm" id="cdp" aria-label="Giorno precedente">‹</button><div class="cdt"><b>${g} ${MONTHS[m - 1]} ${y} ${esc(CAL.era)}</b><span class="small">${season(m)} · settimana ${wk}, giorno ${wd} · mese ${m} di 20</span></div><button class="btn sm" id="cdn" aria-label="Giorno successivo">›</button></div>
@@ -619,7 +645,8 @@ function calView(host, eras, items, all) {
       <div class="cpanel"><h3>Il mare</h3>${(td => `<div class="crow">${tideSVG(td.tipo || 'calma', 30)}<div><b>${esc(td.nome)}</b><span class="small">${td.f}% della marea massima.${td.nota ? ' ' + esc(td.nota) : ''}${td.stagione ? ' ' + esc(td.stagione) : ''}</span></div></div>`)(tide(y, m, g))}</div><div class="cpanel"><h3>I soli</h3><div class="crow">${sunSVG(su.tipo, 30)}<div><b>${esc(su.nome)}</b><span class="small">${esc(su.nota)}</span></div></div>${moonEcl(y, m, g).map(x => `<div class="crow">${moonEclSVG(x.col, x.tot, 30, x.sfondo)}<div><b>Eclissi: ${esc(x.titolo)}</b><span class="small">${esc(x.testo)}</span></div></div>`).join('')}</div>
       <h2>Eventi di questo giorno</h2>${evs.length ? `<ul class="list evl">${evs.map(evLink).join('')}</ul>` : '<p class="small">Nessun evento registrato in questo giorno.</p>'}
       ${ong.length ? `<h3>In corso</h3><ul class="list evl">${ong.map(evLink).join('')}</ul>` : ''}
-      ${ann.length ? `<details><summary>Lo stesso giorno in altri anni (${ann.length})</summary><ul class="list evl">${ann.map(evLink).join('')}</ul></details>` : ''}`;
+      ${ann.length ? `<details><summary>Lo stesso giorno in altri anni (${ann.length})</summary><ul class="list evl">${ann.map(evLink).join('')}</ul></details>` : ''}
+      ${fe.length ? `<h2>Feste di questo giorno</h2><ul class="list evl">${fe.join('')}</ul>` : ''}`;
   }
   draw();
 }
