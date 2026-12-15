@@ -627,7 +627,7 @@ function calView(host, eras, items, all) {
 function vCrono() {
   setTab('cronologia');
   const mode = store.get('cronoMode', 'elenco');
-  view.classList.toggle('wide', mode === 'linea');
+  view.classList.add('wide');
   const { eras, ev, ei } = cronoData(); const series = [...new Set(ev.map(e => e.serie).filter(Boolean))];
   const vis = e => TL.cats.has(e.c) && TL.certs.has(e.cert) && (mode === 'linea' || !TL.serie || e.serie === TL.serie);
   const items = ev.filter(vis);
