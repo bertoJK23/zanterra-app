@@ -131,7 +131,7 @@ async function imageURL(entry) {
 function preprocess(body) {
   let s = body;
   s = s.replace(/%%[\s\S]*?%%/g, '');
-  s = s.replace(/!\[\[([^\]|]+?)(?:\|(\d+)(?:x\d+)?)?\]\]/g, (m, f, w) => {
+  s = s.replace(/!\[\[([^\]|\\]+?)\\?(?:\|(\d+)(?:x\d+)?)?\]\]/g, (m, f, w) => { /* anche ![[img\|20]] dentro le tabelle */
     const img = S.imgs.get(norm(f.split('/').pop()));
     /* sintassi markdown e non <img>: un tag HTML da solo su una riga farebbe saltare tabelle e titoli successivi */
     if (img) return `![${base(f).replace(/[\[\]]/g, '')}](zimg/${encodeURIComponent(img.path)}${w ? '?w=' + w : ''})`;
@@ -162,6 +162,8 @@ function renderMD(body) {
     else { box.className = 'callout'; box.dataset.callout = type; if (title) { const h = document.createElement('div'); h.className = 'ctitle'; h.textContent = title; box.appendChild(h); } }
     while (bq.firstChild) box.appendChild(bq.firstChild); bq.replaceWith(box);
   });
+  /* nell'infobox, una tabella senza etichette in grassetto nella prima colonna è a due lati (schieramenti, comandanti…) */
+  div.querySelectorAll('.infobox table').forEach(t => { const f = [...t.querySelectorAll('tbody td:first-child')]; if (f.length && f.every(td => !td.firstElementChild || td.firstElementChild.tagName !== 'STRONG' || td.childNodes.length > 1 && td.textContent.trim() !== td.firstElementChild.textContent.trim())) t.classList.add('due'); });
   div.querySelectorAll('table').forEach(t => { const w = document.createElement('div'); w.className = 'tw'; t.replaceWith(w); w.appendChild(t); });
   div.querySelectorAll('img[src^="zimg/"]').forEach(im => { const m = im.getAttribute('src').match(/^zimg\/([^?]*)(?:\?w=(\d+))?/); im.dataset.img = decodeURIComponent(m[1]); if (m[2]) im.setAttribute('width', m[2]); im.removeAttribute('src'); });
   div.querySelectorAll('a[href^="http"]').forEach(a => { a.target = '_blank'; a.rel = 'noopener'; });
@@ -202,7 +204,7 @@ function openViewer(src, alt) {
   addEventListener('keydown', function k(e) { if (e.key === 'Escape') { removeEventListener('keydown', k); back(); } });
   im.onload = apply; apply();
 }
-view.addEventListener('click', e => { const im = e.target.closest('.note img'); if (!im || !im.src || im.closest('a')) return; e.preventDefault(); openViewer(im.src, im.alt); });
+view.addEventListener('click', e => { const im = e.target.closest('.note img'); if (!im || !im.src || im.closest('a') || (im.closest('td') && +im.getAttribute('width') <= 32)) return; e.preventDefault(); openViewer(im.src, im.alt); });
 
 /* ---------- viste ---------- */
 function setTab(t) { view.classList.remove('wide'); document.body.classList.remove('editing'); const fb = document.getElementById('fab'); if (fb) fb.remove(); document.querySelectorAll('nav.tabs a').forEach(a => a.classList.toggle('on', a.dataset.t === t)); }
