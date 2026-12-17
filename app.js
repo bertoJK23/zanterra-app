@@ -158,7 +158,7 @@ function renderMD(body) {
     const type = m[1].toLowerCase(), title = m[2].trim();
     p.innerHTML = p.innerHTML.slice(m[0].length).replace(/^\s*<br>\s*/, ''); if (!p.textContent.trim() && !p.querySelector('img')) p.remove();
     const box = document.createElement('div');
-    if (type === 'infobox') box.className = 'infobox';
+    if (type === 'infobox') box.className = bq.querySelector('table, img') ? 'infobox' : 'infobox camp'; /* senza tabelle: riquadro delle fasi, centrato */
     else { box.className = 'callout'; box.dataset.callout = type; if (title) { const h = document.createElement('div'); h.className = 'ctitle'; h.textContent = title; box.appendChild(h); } }
     while (bq.firstChild) box.appendChild(bq.firstChild); bq.replaceWith(box);
   });
