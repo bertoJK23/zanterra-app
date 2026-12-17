@@ -11,7 +11,7 @@ const TABLE_NOTE = 'Cronologia di Zanterra.md';
 const IMG = /\.(png|jpe?g|gif|webp|svg)$/i;
 const CATS = ['Creazione', 'Storia', 'Religione', 'Politica', 'Tecnica', 'Ambiente', 'Scienza', 'Magia'];
 const COL = { Creazione: '#b4529a', Storia: '#d0541c', Religione: '#c08a0a', Politica: '#2f6fe0', Tecnica: '#6b7480', Ambiente: '#5f8a1e', Scienza: '#0e98a6', Magia: '#18a862' };
-const MONTHS = ['Iterio', 'Florio', 'Viridio', 'Emaranio', 'Calidio', 'Alebris', 'Ardesio', 'Dalisio', 'Edanel', 'Piria', 'Cenere', 'Kalistrio', 'Arancio', 'Metario', 'Austero', 'Pruno', 'Argenio', 'Silenio', 'Irimel', 'Tanato'];
+const MONTHS = ['Iterio', 'Florio', 'Viridio', 'Emaranio', 'Kalisio', 'Alebris', 'Ardesio', 'Dalisio', 'Edanel', 'Piria', 'Cenere', 'Brumo', 'Arancio', 'Metario', 'Austero', 'Pruno', 'Argenio', 'Silenio', 'Irimel', 'Tanato'];
 const CERT = { certo: 'Documentato', tradizione: 'Tradizione', leggenda: 'Leggenda' };
 
 const $ = s => document.querySelector(s);
@@ -450,7 +450,7 @@ const SEASONS = ['Primavera', 'Estate', 'Autunno', 'Inverno'];
    l'allineamento cade entro ±fin giorni dal nodo, altrimenti quell'anno i soli si sfiorano soltanto. */
 const SOLI = { allin: 30, rif: 110, deriva: 1000, amp: 4, per: 13, fin: 3, presente: { era: '6E', y: 620 } };
 const CAL_DEF = {
-  lune: [{ nome: 'Kalistra', ciclo: 640, sf: 210, col: '#7a6e8a' }, { nome: 'Calidia', ciclo: 22.4, sf: 5, col: '#d39a92' }, { nome: 'Argena', ciclo: 25.7, sf: 13, col: '#d3e3f0' }], prova: true
+  lune: [{ nome: 'Kalistra', ciclo: 640, sf: 210, col: '#7a6e8a' }, { nome: 'Emara', ciclo: 22.4, sf: 5, col: '#d39a92' }, { nome: 'Argena', ciclo: 25.7, sf: 13, col: '#d3e3f0' }], prova: true
 };
 const CAL = { era: null, y: null, m: 1, d: 1, view: 'mese' };
 /* Eclissi di sole causate dalle lune: possibili solo alla luna nuova e vicino ai nodi dell'orbita della luna,
