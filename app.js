@@ -337,14 +337,43 @@ function lineView(host, eras, all, items, ei) {
   const clamp = () => { const w = plotW(); LV.tx = Math.min(0, Math.max(w - w * LV.k, LV.tx)); };
   const setK = (nk, px, u) => { nk = Math.max(1, Math.min(400, nk)); if (u == null) u = (px - LG() - LV.tx) / (plotW() * LV.k); LV.k = nk; LV.tx = px - LG() - u * plotW() * nk; clamp(); draw(); };
   const zoomTo = (u0, u1) => { const w = plotW(); LV.k = Math.max(1, Math.min(400, total() / Math.max(u1 - u0, 1e-6) * 0.92)); LV.tx = -(u0 / total()) * w * LV.k + w * 0.04; clamp(); draw(); };
+  /* Eventi che fanno parte di qualcosa: in ogni serie l'evento con la durata più lunga fa da contenitore,
+     e gli eventi della stessa serie che cominciano durante il suo arco vengono disegnati al suo interno.
+     Da lontano compaiono come piccoli segni sotto la barra; quando il contenitore è abbastanza largo
+     si apre e mostra gli eventi interni con il loro nome. */
+  const key = (e, end) => { const d = end ? endD(e) : e.a; return ei[d.era] * 1e5 + fr(d) + 5e4; };
+  const prec = d => d.m ? (d.g ? 1 / 420 : 1 / 20) : 1;
+  const groups = new Map(), inner = new Set();
+  { const bySer = new Map(); for (const e of items) if (e.serie && e.a.era !== 'M') { if (!bySer.has(e.serie)) bySer.set(e.serie, []); bySer.get(e.serie).push(e); }
+    for (const es of bySer.values()) { const sp = es.filter(isSpan); if (!sp.length || es.length < 2) continue;
+      const par = sp.reduce((a, b) => key(b, true) - key(b) > key(a, true) - key(a) ? b : a), p0 = key(par), p1 = key(par, true);
+      const kids = es.filter(e => e !== par && key(e) <= p1 && key(e) + prec(e.a) > p0); if (!kids.length) continue;
+      groups.set(par.id, kids); kids.forEach(k => inner.add(k.id)); } }
   function draw() {
-    const W = fig.clientWidth; if (!W) return; const lg = LG(), TOP = 44, ROW = 24;
+    const W = fig.clientWidth; if (!W) return; const lg = LG(), TOP = 44, ROW = 24, OPEN = 240;
     const lanes = []; let y = TOP + 6; const placed = [];
+    const mk = e => { const x0 = X(U(e)), x1 = Math.max(X(U(e, true)), x0); return { e, x0, x1, lw: Math.min(220, e.t.length * 6.3 + 12) }; };
     for (const c of CATS.filter(c => TL.cats.has(c))) {
-      const its = items.filter(e => e.c === c).map(e => { const x0 = X(U(e)), x1 = Math.max(X(U(e, true)), x0); return { e, x0, x1, lw: Math.min(220, e.t.length * 6.3 + 12) }; }).filter(it => it.x1 >= lg - 2 && it.x0 <= W + 2).sort((a, b) => a.x0 - b.x0);
+      const its = items.filter(e => e.c === c && !inner.has(e.id)).map(e => {
+        const it = mk(e), kids = groups.get(e.id);
+        it.k = 1; it.gx0 = it.x0; it.gx1 = it.x1; it.end0 = it.x1 + (it.x1 - it.x0 > it.lw ? 0 : it.lw);
+        if (kids) {
+          it.kids = kids.map(mk); it.gx0 = Math.min(it.x0, ...it.kids.map(k => k.x0)); it.gx1 = Math.max(it.x1, ...it.kids.map(k => k.x1));
+          it.open = it.gx1 - it.gx0 > OPEN;
+          if (it.open) { const se = []; for (const k of it.kids.sort((a, b) => a.x0 - b.x0)) { let r = se.findIndex(v => v < k.x0 - 6); if (r < 0 && se.length < 16) { r = se.length; se.push(-1e9); } if (r < 0) { r = se.indexOf(Math.min(...se)); k.hide = true; } k.sub = r; se[r] = Math.max(se[r], k.x1 + (k.hide || k.x1 - k.x0 > k.lw ? 0 : k.lw)); }
+            it.k = 1 + se.length; it.subEnds = se; }
+        }
+        return it; }).filter(it => it.gx1 + it.lw >= lg - 2 && it.gx0 <= W + 2).sort((a, b) => a.gx0 - b.gx0);
       const ends = [];
-      for (const it of its) { let r = ends.findIndex(v => v < it.x0 - 6); if (r < 0 && ends.length < 10) { r = ends.length; ends.push(-1e9); } if (r < 0) { r = ends.indexOf(Math.min(...ends)); it.hide = true; } it.row = r; const lab = it.hide ? 0 : it.lw; ends[r] = Math.max(ends[r], it.x1 + (it.x1 - it.x0 > lab ? 0 : lab)); }
-      const rows = Math.max(1, ends.length); lanes.push({ c, y, h: rows * ROW + 8 }); its.forEach(it => { it.y = y + 6 + it.row * ROW + ROW / 2; placed.push(it); }); y += rows * ROW + 8;
+      for (const it of its) {
+        const free = r => { for (let j = r; j < r + it.k; j++) if ((ends[j] ?? -1e9) >= it.gx0 - 6) return false; return true; };
+        let r = -1; for (let t = 0; t <= ends.length; t++) if (free(t)) { r = t; break; }
+        if (r + it.k > 10 && it.k === 1) { const m = Math.min(...ends); r = ends.indexOf(m); it.hide = true; }
+        it.row = r;
+        for (let j = 0; j < it.k; j++) { const v = j === 0 ? Math.max(it.gx1, it.hide ? it.x1 : it.end0) : Math.max(it.gx1, it.subEnds[j - 1]); ends[r + j] = Math.max(ends[r + j] ?? -1e9, v); }
+      }
+      const rows = Math.max(1, ends.length); lanes.push({ c, y, h: rows * ROW + 8 });
+      its.forEach(it => { it.top = y + 6 + it.row * ROW; it.y = it.top + ROW / 2; placed.push(it); }); y += rows * ROW + 8;
     }
     const H = Math.max(y + 10, 200); svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.style.height = H + 'px';
     const cu = cum(), wd = widths(); let o = '';
@@ -355,14 +384,26 @@ function lineView(host, eras, all, items, ei) {
       if (er.id !== 'M') { const ppy = (x1 - x0) / er.len, st = niceStep(ppy); if (ppy * st < x1 - x0) { const s0 = er.start ?? 0; for (let v = Math.ceil(s0 / st) * st; v <= s0 + er.len; v += st) { const tx = x0 + (v - s0) * ppy; if (tx < lg + 4 || tx > W - 4) continue; o += `<line x1="${tx}" x2="${tx}" y1="26" y2="${H}" class="ltk"/><text x="${tx + 3}" y="36" class="ltl">${v}</text>`; } } }
     });
     lanes.forEach(l => { o += `<line x1="${lg}" x2="${W}" y1="${l.y}" y2="${l.y}" class="ltk"/>`; });
+    const evg = (it, sm) => {
+      const e = it.e, col = COL[e.c], sel = LV.sel === e.id, op = TL.serie && e.serie !== TL.serie ? .18 : 1, dash = e.appr ? 'stroke-dasharray="3 2"' : '', h = sm ? 10 : 12, r = h / 2;
+      let g = `<g data-id="${e.id}" opacity="${op}">`;
+      g += it.x1 - it.x0 > 3 ? `<rect x="${it.x0}" y="${it.y - r}" width="${it.x1 - it.x0}" height="${h}" rx="${r}" fill="${col}" fill-opacity="${e.cert === 'certo' ? .95 : .55}" stroke="${sel ? 'var(--ink)' : col}" stroke-width="${sel ? 2 : 1}" ${dash}/>`
+        : `<rect x="${it.x0 - r}" y="${it.y - r}" width="${h}" height="${h}" transform="rotate(45 ${it.x0} ${it.y})" fill="${col}" fill-opacity="${e.cert === 'certo' ? 1 : .6}" stroke="${sel ? 'var(--ink)' : col}" stroke-width="${sel ? 2.5 : 1}" ${dash}/>`;
+      g += `<rect x="${it.x0 - 12}" y="${it.y - 12}" width="${Math.max(24, it.x1 - it.x0 + 24)}" height="24" fill="transparent"/>`;
+      if (!it.hide) { const inside = it.x1 - it.x0 > it.lw; g += `<text x="${inside ? it.x0 + 8 : it.x1 + 10}" y="${it.y + 4}" class="${inside ? 'lin' : 'lout'}${sm ? ' lsm' : ''}"${sel ? ' font-weight="700"' : ''}>${esc(e.t)}</text>`; }
+      return g + '</g>';
+    };
     for (const it of placed) {
-      const e = it.e, col = COL[e.c], sel = LV.sel === e.id, op = TL.serie && e.serie !== TL.serie ? .18 : 1, dash = e.appr ? 'stroke-dasharray="3 2"' : '';
-      o += `<g data-id="${e.id}" opacity="${op}">`;
-      o += it.x1 - it.x0 > 3 ? `<rect x="${it.x0}" y="${it.y - 6}" width="${it.x1 - it.x0}" height="12" rx="6" fill="${col}" fill-opacity="${e.cert === 'certo' ? .95 : .55}" stroke="${sel ? 'var(--ink)' : col}" stroke-width="${sel ? 2 : 1}" ${dash}/>`
-        : `<rect x="${it.x0 - 6}" y="${it.y - 6}" width="12" height="12" transform="rotate(45 ${it.x0} ${it.y})" fill="${col}" fill-opacity="${e.cert === 'certo' ? 1 : .6}" stroke="${sel ? 'var(--ink)' : col}" stroke-width="${sel ? 2.5 : 1}" ${dash}/>`;
-      o += `<rect x="${it.x0 - 12}" y="${it.y - 12}" width="${Math.max(24, it.x1 - it.x0 + 24)}" height="24" fill="transparent"/>`;
-      if (!it.hide) { const inside = it.x1 - it.x0 > it.lw; o += `<text x="${inside ? it.x0 + 8 : it.x1 + 10}" y="${it.y + 4}" class="${inside ? 'lin' : 'lout'}"${sel ? ' font-weight="700"' : ''}>${esc(e.t)}</text>`; }
-      o += '</g>';
+      const col = COL[it.e.c], op = TL.serie && it.e.serie !== TL.serie ? .18 : 1;
+      if (it.kids && it.open) {
+        o += `<rect x="${it.gx0 - 6}" y="${it.top + 1}" width="${it.gx1 - it.gx0 + 12}" height="${it.k * ROW - 2}" rx="9" fill="${col}" fill-opacity=".09" stroke="${col}" stroke-opacity=".45" opacity="${op}"/>`;
+        o += evg(it);
+        for (const k of it.kids) { k.y = it.top + ROW * (1 + k.sub) + ROW / 2; o += evg(k, true); }
+      } else {
+        o += evg(it);
+        if (it.kids) for (const k of it.kids) { const kc = COL[k.e.c], ky = it.y + 9, kop = TL.serie && k.e.serie !== TL.serie ? .18 : 1;
+          o += `<g data-id="${k.e.id}" opacity="${kop}">` + (k.x1 - k.x0 > 3 ? `<rect x="${k.x0}" y="${ky - 2}" width="${k.x1 - k.x0}" height="4" rx="2" fill="${kc}"/>` : `<rect x="${k.x0 - 3}" y="${ky - 3}" width="6" height="6" transform="rotate(45 ${k.x0} ${ky})" fill="${kc}" stroke="var(--bg)" stroke-width="1"/>`) + `<rect x="${k.x0 - 6}" y="${ky - 6}" width="${Math.max(12, k.x1 - k.x0 + 12)}" height="12" fill="transparent"/></g>`; }
+      }
     }
     o += `<rect x="0" y="0" width="${lg}" height="${H}" fill="var(--bg)"/><line x1="${lg}" x2="${lg}" y1="0" y2="${H}" class="ltk"/>`;
     lanes.forEach(l => { o += `<circle cx="13" cy="${l.y + l.h / 2}" r="5" fill="${COL[l.c]}"/><text x="23" y="${l.y + l.h / 2 + 4}" class="lln">${l.c}</text>`; });
@@ -374,7 +415,8 @@ function lineView(host, eras, all, items, ei) {
     const e = all[LV.sel], tgt = e.nota ? resolve(e.nota) : null;
     d.innerHTML = `<div class="card"><span class="tag" style="--c:${COL[e.c]}">${e.c}</span><h3 style="margin:6px 0">${esc(e.t)}</h3>
      <p class="small" style="margin:0">${esc(dstr(e.a))}${isSpan(e) ? ' → ' + esc(dstr(e.b)) : ''} · ${CERT[e.cert]}${e.appr ? ', data indicativa' : ''}${e.serie ? ' · ' + esc(e.serie) : ''}</p>
-     ${e.d ? `<p>${esc(e.d)}</p>` : ''}<div class="grp">${tgt ? `<a class="btn pri sm" href="#n/${encodeURIComponent(tgt)}">Apri nota</a>` : ''}<button class="btn sm" data-c="a">Confronta come primo</button><button class="btn sm" data-c="b">come secondo</button><button class="btn sm" data-c="x">Chiudi</button></div></div>`;
+     ${e.d ? `<p>${esc(e.d)}</p>` : ''}${groups.has(e.id) ? `<p class="small" style="margin:8px 0 4px">Eventi al suo interno (${groups.get(e.id).length}), avvicina lo zoom per vederli con il nome:</p><ul class="list evl lin-k">${groups.get(e.id).map(k => `<li><span data-k="${k.id}"><span class="dot" style="--c:${COL[k.c]}"></span><b>${esc(k.t)}</b><small>${esc(dstr(k.a))}${isSpan(k) ? ' → ' + esc(dstr(k.b)) : ''}</small></span></li>`).join('')}</ul>` : ''}${[...groups].some(([, ks]) => ks.includes(e)) ? `<p class="small" style="margin:6px 0">Fa parte di: <b>${esc(all[[...groups].find(([, ks]) => ks.includes(e))[0]].t)}</b></p>` : ''}<div class="grp">${tgt ? `<a class="btn pri sm" href="#n/${encodeURIComponent(tgt)}">Apri nota</a>` : ''}<button class="btn sm" data-c="a">Confronta come primo</button><button class="btn sm" data-c="b">come secondo</button><button class="btn sm" data-c="x">Chiudi</button></div></div>`;
+    d.querySelectorAll('[data-k]').forEach(n => { n.style.cursor = 'pointer'; n.onclick = () => { LV.sel = +n.dataset.k; draw(); detail(); }; });
     d.querySelector('.grp').onclick = ev => { const b = ev.target.closest('[data-c]'); if (!b) return; const c = b.dataset.c; if (c === 'x') { LV.sel = null; draw(); detail(); return; } const v = 'e:' + e.id; if (c === 'a') LV.cmpA = v; else LV.cmpB = v; fillCmp(); cmp(); host.querySelector('#lca').scrollIntoView({ block: 'center', behavior: 'smooth' }); };
   }
   const series = [...new Set(all.map(e => e.serie).filter(Boolean))];
