@@ -207,9 +207,22 @@ view.addEventListener('click', e => { const im = e.target.closest('.note img'); 
 /* ---------- viste ---------- */
 function setTab(t) { view.classList.remove('wide'); document.body.classList.remove('editing'); const fb = document.getElementById('fab'); if (fb) fb.remove(); document.querySelectorAll('nav.tabs a').forEach(a => a.classList.toggle('on', a.dataset.t === t)); }
 function recent(path) { const r = store.get('recent', []).filter(p => p !== path); r.unshift(path); store.set('recent', r.slice(0, 12)); }
-function plain(b) { return b.replace(/!\[\[[^\]]*\]\]/g, '').replace(/\[\[([^\]|]*\|)?([^\]]*)\]\]/g, '$2').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[*_`=>#|]/g, ' ').replace(/\s+/g, ' ').trim(); }
-function snippet(n) { const t = plain(n.body.replace(/^#+.*$/gm, '')); return t.length > 120 ? t.slice(0, 118) + '…' : t; }
-function noteItem(n, extra) { return `<li><a href="#n/${encodeURIComponent(n.path)}"${n.size === 0 ? ' class="empty"' : ''}>${esc(n.title)}<small>${extra ?? (n.size === 0 ? 'Nota ancora vuota' : esc(snippet(n)))}</small></a></li>`; }
+function plain(b) { return b.replace(/!\[\[[^\]]*\]\]/g, '').replace(/\[\[([^\]|]*\|)?([^\]]*)\]\]/g, '$2').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[*_`=]+/g, '').replace(/[>#|]/g, ' ').replace(/\s+/g, ' ').trim(); }
+/* testo per le anteprime: senza infobox e altri callout, tabelle, commenti %% %%, titoli e immagini */
+function prose(b) {
+  const out = []; let skip = false;
+  for (const l of b.replace(/%%[\s\S]*?%%/g, '').split('\n')) {
+    const t = l.trim();
+    if (/^>\s*\[!/.test(t)) { skip = true; continue; }
+    if (skip && t.startsWith('>')) continue; skip = false;
+    if (t.startsWith('|') || /^#+\s/.test(t) || /^-{3,}$/.test(t) || /^!\[/.test(t)) continue;
+    out.push(l);
+  }
+  return out.join('\n');
+}
+function noteType(n) { const m = n.body.match(/^>\s*#{6}\s*(.+)$/m); return m ? m[1].trim() : ''; }
+function snippet(n) { const t = plain(prose(n.body)); return t.length > 120 ? t.slice(0, 118) + '…' : t; }
+function noteItem(n, extra) { const ty = n.size ? noteType(n) : ''; return `<li><a href="#n/${encodeURIComponent(n.path)}"${n.size === 0 ? ' class="empty"' : ''}><span class="nt">${esc(n.title)}</span><small>${ty ? `<span class="pill">${esc(ty)}</span>` : ''}${extra ?? (n.size === 0 ? 'Nota ancora vuota' : esc(snippet(n)))}</small></a></li>`; }
 
 function vHome() {
   setTab('home');
@@ -250,7 +263,7 @@ function vSearch(q) {
     if (score) res.push({ n, score });
   }
   res.sort((a, b) => b.score - a.score || a.n.title.localeCompare(b.n.title));
-  const snip = n => { const i = n.text.indexOf(words[0]); if (i < 0) return esc(snippet(n)); const raw = plain(n.body); const nt = norm(raw); const j = Math.max(0, nt.indexOf(words[0]) - 50); let s = raw.slice(j, j + 140); s = esc(s); for (const w of words) s = s.replace(new RegExp('(' + w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')', 'ig'), '<mark class="hit">$1</mark>'); return (j ? '…' : '') + s + '…'; };
+  const snip = n => { const i = n.text.indexOf(words[0]); if (i < 0) return esc(snippet(n)); const raw = plain(prose(n.body)); const nt = norm(raw); const j = Math.max(0, nt.indexOf(words[0]) - 50); let s = raw.slice(j, j + 140); s = esc(s); for (const w of words) s = s.replace(new RegExp('(' + w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')', 'ig'), '<mark class="hit">$1</mark>'); return (j ? '…' : '') + s + '…'; };
   view.innerHTML = `<h1>Ricerca</h1><p class="small">${res.length} risultati per «${esc(q)}»</p><ul class="list">${res.slice(0, 80).map(r => noteItem(r.n, snip(r.n))).join('')}</ul>`;
 }
 
